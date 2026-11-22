@@ -521,7 +521,7 @@ function outputOrder(
   return {
     id: row.id, environment: row.directory, ca: row.ca, status: row.status, domains,
     authorizationIndex: index, authorizationTotal: states.length,
-    currentDomain: states[index]?.identifier ?? domains[index] ?? null,
+    currentDomain: states[index]?.identifier ?? null,
     certificateOrderId: row.cert_order_id, lastError: row.last_error,
     canPoll: row.remote_order_url !== null,
     nonceReady: row.replay_nonce !== null,
@@ -548,6 +548,22 @@ const ADVANCE_NONCE_STATUSES = new Set([
 export interface AdvanceOutcome {
   status: string; done: boolean; manual: boolean; pending: boolean; retryAfter: number; steps: string[];
   authorizationIndex: number; authorizationTotal: number; currentDomain: string | null; certificateOrderId: number | null;
+}
+
+/** 把导致订单停在 failed 的原因写进审计，任务卡片的时间线即可直接看到。 */
+async function recordOrderFailure(c: Context<AppEnv>, orderId: number, fallbackReason: string, message: string): Promise<void> {
+  try {
+    const rows = await c.get('db').query<{ status: string; last_error: string | null }>(
+      'SELECT status,last_error FROM cert_acme_orders WHERE id=?', [orderId],
+    );
+    const row = rows[0];
+    if (!row || row.status !== 'failed') return;
+    await c.get('db').execute(
+      'INSERT INTO audit_logs (user_id,action,target,detail,created_at) VALUES (?,?,?,?,?)',
+      [c.get('principal').user.id, 'cert.acme.order.failed', String(orderId),
+        `${row.last_error ?? fallbackReason}: ${message}`.slice(0, 255), nowSeconds()],
+    );
+  } catch { /* 诊断信息写入失败不应改变签发结果 */ }
 }
 
 /**
@@ -639,7 +655,10 @@ export async function advanceIssuance(
     if (reason === 'REQUEST_BUDGET_EXCEEDED' || reason === 'REQUEST_TIMEOUT') retryAfter = 5;
     else if ((labels.length > 0 || options.tolerant)
       && ['ACME_STEP_NOT_AVAILABLE','ACME_DNS_STEP_NOT_AVAILABLE','ACME_DNS_CLEANUP_NOT_AVAILABLE'].includes(reason)) retryAfter = 15;
-    else throw error;
+    else {
+      await recordOrderFailure(c, orderId, reason, error instanceof Error ? error.message : 'unknown error');
+      throw error;
+    }
   }
   const finalRow = await issuanceById(c, orderId);
   const states = authorizationStates(finalRow.authorization_state_json);
@@ -648,7 +667,7 @@ export async function advanceIssuance(
     status: finalRow.status, done: finalRow.status === 'issued', manual,
     pending: retryAfter > 0, retryAfter, steps: labels,
     authorizationIndex: index, authorizationTotal: states.length,
-    currentDomain: states[index]?.identifier ?? domainsFrom(finalRow)[index] ?? null,
+    currentDomain: states[index]?.identifier ?? null,
     certificateOrderId: finalRow.cert_order_id,
   };
 }
@@ -1147,8 +1166,8 @@ export function certificateAcmeRoutes() {
   routes.post('/api/v1/cert/acme/orders/:id/cancel', requireCertificateSession, requireCsrf, async (c) => {
     requireAdmin(c);
     const orderId = id(c.req.param('id'), '签发任务');
-    const rows = await c.get('db').query<{ id: number; status: string; authorization_state_json: string }>(
-      'SELECT id,status,authorization_state_json FROM cert_acme_orders WHERE id=?', [orderId],
+    const rows = await c.get('db').query<{ id: number; status: string; last_error: string | null; authorization_state_json: string }>(
+      'SELECT id,status,last_error,authorization_state_json FROM cert_acme_orders WHERE id=?', [orderId],
     );
     const row = rows[0];
     if (!row || !['draft','outcome_unknown','failed'].includes(row.status)) {
@@ -1160,17 +1179,50 @@ export function certificateAcmeRoutes() {
     const now = nowSeconds();
     const result = await c.get('db').batch([
       {
-        sql: `UPDATE cert_acme_orders SET status='cancelled',replay_nonce=NULL,claimed_nonce=NULL,claimed_at=NULL,last_error=?,updated_at=?
-          WHERE id=? AND status IN ('draft','outcome_unknown','failed')`, 
-        args: ['CANCELLED_BY_ADMIN', now, orderId],
+        // 保留 last_error：取消通常发生在失败之后，覆盖它会丢掉真正的失败原因。
+        sql: `UPDATE cert_acme_orders SET status='cancelled',replay_nonce=NULL,claimed_nonce=NULL,claimed_at=NULL,updated_at=?
+          WHERE id=? AND status IN ('draft','outcome_unknown','failed')`,
+        args: [now, orderId],
       },
       {
         sql: 'INSERT INTO audit_logs (user_id,action,target,detail,created_at) SELECT ?,?,?,?,? WHERE changes()=1',
-        args: [c.get('principal').user.id, 'cert.acme.order.cancel', String(orderId), 'local issuance job cancelled; remote order may remain', now],
+        args: [c.get('principal').user.id, 'cert.acme.order.cancel', String(orderId),
+          `local cancellation from ${row.status}; last error ${row.last_error ?? 'none'}`.slice(0, 255), now],
       },
     ]);
     requireAffected(result[0]?.changes ?? 0, 'ACME_CANCEL_NOT_AVAILABLE');
-    return c.json({ code: 0, id: orderId, status: 'cancelled' });
+    return c.json({ code: 0, id: orderId, status: 'cancelled', previousStatus: row.status, lastError: row.last_error });
+  });
+
+  routes.post('/api/v1/cert/acme/orders/:id/retry', requireCertificateSession, requireCsrf, async (c) => {
+    requireAdmin(c);
+    const orderId = id(c.req.param('id'), '签发任务');
+    const row = await issuanceById(c, orderId);
+    if (!['failed', 'cancelled'].includes(row.status)) {
+      throw new AppError(409, '只有失败或已取消的任务可以重试', 'ACME_RETRY_NOT_AVAILABLE');
+    }
+    if (authorizationStates(row.authorization_state_json).some((state) => Boolean(state.dnsRecordId))) {
+      throw new AppError(409, '请先清理 DNS challenge TXT 记录，再重试', 'ACME_DNS_CLEANUP_REQUIRED');
+    }
+    const now = nowSeconds();
+    const previous = row.last_error;
+    const result = await c.get('db').batch([
+      {
+        // 复用原任务的 CSR 与私钥重新提交；远端旧订单留在 CA 侧自然过期。
+        sql: `UPDATE cert_acme_orders SET status='draft',remote_order_url=NULL,finalize_url=NULL,certificate_url=NULL,
+            authorization_state_json='[]',authorization_index=0,replay_nonce=NULL,claimed_nonce=NULL,claimed_at=NULL,
+            last_error=NULL,updated_at=?
+          WHERE id=? AND status IN ('failed','cancelled')`,
+        args: [now, orderId],
+      },
+      {
+        sql: 'INSERT INTO audit_logs (user_id,action,target,detail,created_at) SELECT ?,?,?,?,? WHERE changes()=1',
+        args: [c.get('principal').user.id, 'cert.acme.order.retry', String(orderId),
+          `retry from ${row.status}${previous ? ` after ${previous}` : ''}`.slice(0, 255), now],
+      },
+    ]);
+    requireAffected(result[0]?.changes ?? 0, 'ACME_RETRY_NOT_AVAILABLE');
+    return c.json({ code: 0, id: orderId, status: 'draft', previousStatus: row.status });
   });
 
   return routes;
@@ -1274,19 +1326,20 @@ export async function stepAuthorize(c: Context<AppEnv>): Promise<Response> {
   }
   const wildcard = authz.wildcard === true;
   const domains = domainsFrom(reserved);
-  const expectedDomain = domains[reserved.authorization_index];
-  if (!expectedDomain || wildcard !== expectedDomain.startsWith('*.')) {
-    await updateOrder(c, orderId, 'authorize',
-      `UPDATE cert_acme_orders SET status='failed',replay_nonce=?,claimed_nonce=NULL,claimed_at=NULL,last_error=?,updated_at=? WHERE id=? AND status='authorizing'`,
-      [validateRemoteNonce(response), 'ACME_AUTHORIZATION_MISMATCH', nowSeconds(), orderId]);
-    throw new AppError(502, 'CA 返回的 wildcard authorization 与请求不符', 'ACME_AUTHORIZATION_MISMATCH');
-  }
   const authorizedName = `${wildcard ? '*.' : ''}${identifier.value.toLowerCase().replace(/\.$/, '')}`;
-  if (authorizedName !== expectedDomain || !domains.includes(authorizedName)) {
+  // CA 不保证 authorizations 的返回顺序与请求的 identifiers 一致（通配符与裸域名是否排在一起也会变），
+  // 因此只校验标识属于本订单且未被重复处理，不按下标推断域名。
+  if (!domains.includes(authorizedName)) {
     await updateOrder(c, orderId, 'authorize',
       `UPDATE cert_acme_orders SET status='failed',replay_nonce=?,claimed_nonce=NULL,claimed_at=NULL,last_error=?,updated_at=? WHERE id=? AND status='authorizing'`,
       [validateRemoteNonce(response), 'ACME_AUTHORIZATION_MISMATCH', nowSeconds(), orderId]);
-    throw new AppError(502, 'CA 返回了请求列表之外或次序不匹配的授权', 'ACME_AUTHORIZATION_MISMATCH');
+    throw new AppError(502, `CA 返回了请求列表之外的授权 ${authorizedName}`, 'ACME_AUTHORIZATION_MISMATCH');
+  }
+  if (states.some((entry, position) => position !== reserved.authorization_index && entry.identifier === authorizedName)) {
+    await updateOrder(c, orderId, 'authorize',
+      `UPDATE cert_acme_orders SET status='failed',replay_nonce=?,claimed_nonce=NULL,claimed_at=NULL,last_error=?,updated_at=? WHERE id=? AND status='authorizing'`,
+      [validateRemoteNonce(response), 'ACME_AUTHORIZATION_DUPLICATE', nowSeconds(), orderId]);
+    throw new AppError(502, `CA 重复返回授权 ${authorizedName}`, 'ACME_AUTHORIZATION_DUPLICATE');
   }
   if (authz.status === 'valid') {
     states[reserved.authorization_index] = { ...state, status: 'valid', identifier: authorizedName, wildcard };

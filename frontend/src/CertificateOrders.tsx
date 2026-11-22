@@ -94,6 +94,8 @@ function eventText(event: AcmeEvent): string {
     case 'cert.acme.dns.cleanup': return `清理 TXT${challengeName('TXT challenge removed · ') ? ` · ${challengeName('TXT challenge removed · ')}` : ''}`;
     case 'cert.acme.order.issued': return '证书签发完成';
     case 'cert.acme.order.cancel': return '本地取消任务';
+    case 'cert.acme.order.retry': return `重试签发${event.detail.startsWith('retry from ') ? ` · ${event.detail.slice('retry from '.length)}` : ''}`;
+    case 'cert.acme.order.failed': return `签发失败 · ${event.detail}`;
     default: return `${event.action}${event.detail ? ` · ${event.detail}` : ''}`;
   }
 }
@@ -360,7 +362,7 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
     finally { setBusy(false); }
   }
 
-  async function runIssuance(order: AcmeIssuance) {
+  async function runIssuance(order: AcmeIssuance, prepare?: (signal: AbortSignal) => Promise<void>) {
     if (busy) return;
     setBusy(true); setAutoRunning(order.id); setError(''); setNotice('');
     setActionError(null); setAutoNotice(null);
@@ -368,6 +370,15 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
     autoAbort.current = controller;
     const startedAt = Date.now();
     try {
+      if (prepare) {
+        await prepare(controller.signal);
+        await load(controller.signal);
+        setNotice(`任务 ${order.id} 已重置为草稿，正在重新提交订单。`);
+        if (!autoAdvance) {
+          setAutoNotice({ id: order.id, message: '任务已重置为草稿，请用分步按钮继续。' });
+          return;
+        }
+      }
       for (let round = 0; round < 120; round += 1) {
         const result = await send<AdvanceResult>(
           `/api/v1/cert/acme/orders/${order.id}/advance`, 'POST', {},
@@ -553,6 +564,7 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
           const step = issuanceStep(order);
           const auto = canAutoAdvance(order);
           const canCancel = ['draft','outcome_unknown','failed'].includes(order.status) && !order.needsDnsCleanup;
+          const canRetry = ['failed','cancelled'].includes(order.status) && !order.needsDnsCleanup;
           return <article className="certificate-issuance-card" key={order.id}>
             <div className="certificate-issuance-heading"><div><strong className="mono">任务 #{order.id}</strong><span className="value-detail">{caName(order.ca)} · {order.environment === 'staging' ? '测试 CA' : '生产 CA'} · {issuanceStatus(order.status)}{authorizationProgress(order) ? ` · ${authorizationProgress(order)}` : ''}</span></div>
               <div className="certificate-domains">{order.domains.map((domain) => <span className="data-badge mono" key={domain}>{domain}</span>)}</div>
@@ -563,6 +575,9 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
             <div className="certificate-account-actions">
               {step && autoAdvance && auto && <button className="button button-primary" type="button" disabled={busy} onClick={() => void runIssuance(order)}>{autoRunning === order.id ? '自动推进中…' : '自动完成签发'}</button>}
               {step && <button className={autoAdvance && auto ? 'button button-secondary' : 'button button-primary'} type="button" disabled={busy} onClick={() => void issuanceAction(order, step.action, `任务 ${order.id}：${step.label} 已提交。`)}>{step.label}</button>}
+              {canRetry && <button className="button button-primary" type="button" disabled={busy} onClick={() => void runIssuance(order, async (signal) => {
+                await send(`/api/v1/cert/acme/orders/${order.id}/retry`, 'POST', {}, signal, { 'X-CSRF-Token': session.csrfToken });
+              })}>{autoRunning === order.id ? '正在重新签发…' : '重新签发'}</button>}
               {canCancel && <button className="button button-quiet" type="button" disabled={busy} onClick={() => void issuanceAction(order, 'cancel', `任务 ${order.id} 已在本地取消。`)}>取消本地任务</button>}
               {order.certificateOrderId && <span className="data-badge">证书订单 #{order.certificateOrderId}</span>}
             </div>

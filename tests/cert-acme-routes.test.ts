@@ -60,6 +60,7 @@ let dnsWrites: { zone: string; auth: string; name: string }[] = [];
 let failNextDnsDelete = false;
 let failNextNewOrder = false;
 let failNextAuthzWithBadNonce = false;
+let reverseAuthzOrder = false;
 let authzNonces: string[] = [];
 let replayNonce = 0;
 let transport: typeof fetch;
@@ -139,7 +140,9 @@ function fakeFetch(): typeof fetch {
             'Replay-Nonce': 'nonce-bad-nonce-fresh',
           });
         }
-        const domain = requestedDomains[index - 1] ?? requestedDomains[0]!;
+        const domain = reverseAuthzOrder
+          ? requestedDomains[requestedDomains.length - index] ?? requestedDomains[0]!
+          : requestedDomains[index - 1] ?? requestedDomains[0]!;
         return acmeJson({
           status: triggeredAuthz.has(index) ? 'valid' : 'pending',
           identifier: { type: 'dns', value: domain.replace(/^\*\./, '') },
@@ -237,6 +240,7 @@ describe('ACME staging DNS-01 issuance workflow', () => {
     failNextDnsDelete = false;
     failNextNewOrder = false;
     failNextAuthzWithBadNonce = false;
+    reverseAuthzOrder = false;
     authzNonces = [];
     issuedCertificate = '';
     transport = fakeFetch();
@@ -488,7 +492,7 @@ describe('ACME staging DNS-01 issuance workflow', () => {
     expect((await step('cleanup-dns')).status).toBe(200);
     expect(dnsRecordPresent).toBe(false);
     expect(await listIssuance(order.id)).toMatchObject({
-      status: 'authorizing', authorizationIndex: 1, authorizationTotal: 2, currentDomain: 'second.test',
+      status: 'authorizing', authorizationIndex: 1, authorizationTotal: 2, currentDomain: null,
     });
 
     await step('authorize');
@@ -577,6 +581,86 @@ describe('ACME staging DNS-01 issuance workflow', () => {
       .toEqual([{ domain: 'example.test' }, { domain: 'second.test' }]);
     expect(dnsRecordPresent).toBe(false);
     expect(secondDnsRecordPresent).toBe(false);
+  });
+
+  it('accepts CA authorizations that arrive in a different order than the requested identifiers', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const secondCipher = await encrypt(JSON.stringify({ apikey: 'second-zone-token' }), appKey, 'dns-account/5');
+    await testDb.db.execute(
+      `INSERT INTO dns_accounts (id,type,name,config_cipher,created_at,updated_at) VALUES (5,'cloudflare','second-account',?,?,?)`,
+      [secondCipher, now, now],
+    );
+    await testDb.db.execute(
+      `INSERT INTO dns_domains (id,account_id,name,third_id,record_count,created_at,updated_at)
+       VALUES (2,5,'second.test','zone-second',0,?,?)`, [now, now],
+    );
+    // CA 把第二项域名放在第一个 authorization 返回。
+    reverseAuthzOrder = true;
+    const accountId = await createReadyStagingAccount();
+    const created = await post('/api/v1/cert/acme/orders', { accountId, domains: ['example.test', 'second.test'] });
+    expect(created.status).toBe(200);
+    const order = await created.json() as { id: number };
+
+    for (const step of ['place', 'authorize', 'add-dns']) {
+      const response = await post(`/api/v1/cert/acme/orders/${order.id}/${step}`, {});
+      expect(response.status, `${step}: ${JSON.stringify(await response.clone().json())}`).toBe(200);
+    }
+    expect(dnsWrites[0]).toMatchObject({ zone: 'zone-second', name: '_acme-challenge.second.test' });
+    expect(secondDnsRecordPresent).toBe(true);
+
+    let result: { done: boolean; manual: boolean; status: string } | null = null;
+    for (let round = 0; round < 8; round += 1) {
+      const response = await post(`/api/v1/cert/acme/orders/${order.id}/advance`, {});
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      result = await response.json() as { done: boolean; manual: boolean; status: string };
+      if (result.done || result.manual) break;
+      await testDb.db.execute('UPDATE cert_acme_orders SET updated_at=updated_at-60 WHERE id=?', [order.id]);
+    }
+    expect(result).toMatchObject({ done: true, status: 'issued' });
+    expect(dnsRecordPresent).toBe(false);
+    expect(secondDnsRecordPresent).toBe(false);
+  });
+
+  it('keeps the failing reason when a job is cancelled and lets it be retried', async () => {
+    const accountId = await createReadyStagingAccount();
+    const orderId = await createDraftOrder(accountId);
+    expect((await post(`/api/v1/cert/acme/orders/${orderId}/place`, {})).status).toBe(200);
+    await testDb.db.execute(
+      "UPDATE cert_acme_orders SET status='failed',last_error='ACME_AUTHORIZATION_MISMATCH' WHERE id=?", [orderId],
+    );
+
+    const cancelled = await post(`/api/v1/cert/acme/orders/${orderId}/cancel`, {});
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toMatchObject({
+      status: 'cancelled', previousStatus: 'failed', lastError: 'ACME_AUTHORIZATION_MISMATCH',
+    });
+    expect(await testDb.db.query('SELECT status,last_error FROM cert_acme_orders WHERE id=?', [orderId]))
+      .toEqual([{ status: 'cancelled', last_error: 'ACME_AUTHORIZATION_MISMATCH' }]);
+    expect(await testDb.db.query<{ detail: string }>(
+      "SELECT detail FROM audit_logs WHERE action='cert.acme.order.cancel'",
+    )).toEqual([{ detail: 'local cancellation from failed; last error ACME_AUTHORIZATION_MISMATCH' }]);
+
+    const retried = await post(`/api/v1/cert/acme/orders/${orderId}/retry`, {});
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ status: 'draft', previousStatus: 'cancelled' });
+    expect(await listIssuance(orderId)).toMatchObject({ status: 'draft', lastError: null, authorizationTotal: 0 });
+    expect(await testDb.db.query<{ detail: string }>(
+      "SELECT detail FROM audit_logs WHERE action='cert.acme.order.retry'",
+    )).toEqual([{ detail: 'retry from cancelled after ACME_AUTHORIZATION_MISMATCH' }]);
+
+    let result: { done: boolean; manual: boolean; status: string } | null = null;
+    for (let round = 0; round < 8; round += 1) {
+      const response = await post(`/api/v1/cert/acme/orders/${orderId}/advance`, {});
+      expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
+      result = await response.json() as { done: boolean; manual: boolean; status: string };
+      if (result.done || result.manual) break;
+      await testDb.db.execute('UPDATE cert_acme_orders SET updated_at=updated_at-60 WHERE id=?', [orderId]);
+    }
+    expect(result).toMatchObject({ done: true, status: 'issued' });
+
+    const again = await post(`/api/v1/cert/acme/orders/${orderId}/retry`, {});
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ reason: 'ACME_RETRY_NOT_AVAILABLE' });
   });
 
   it('stops the automated run on a state that needs manual DNS reconciliation', async () => {
