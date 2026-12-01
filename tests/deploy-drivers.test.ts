@@ -457,9 +457,10 @@ describe('deploy metadata parity', () => {
   it('keeps the Tencent update modes distinguishable', () => {
     const tencent = DEPLOY_META.tencent!;
     const field = tencent.taskFields.find((item) => item.key === 'product');
-    expect(field?.note).toContain('上传到证书管理');
-    expect(field?.note).toContain('证书ID不变');
-    expect(field?.note).toContain('生成新的ID');
+    expect(field?.note).toBeUndefined();
+    expect(field?.options?.map((option) => option.label)).toEqual(
+      expect.arrayContaining(['上传到证书管理', '更新证书内容（证书ID不变）', '更新证书内容（生成新的ID）']),
+    );
     expect(tencent.taskFields.find((item) => item.key === 'cert_id')?.showWhen)
       .toEqual({ key: 'product', in: ['update', 'update_new'] });
     expect(tencent.taskFields.find((item) => item.key === 'delete_old_cert')?.showWhen)

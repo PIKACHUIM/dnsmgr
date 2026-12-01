@@ -1965,7 +1965,6 @@ export const DEPLOY_META: Record<string, DeployProviderMeta> = {
           },
         ],
         defaultValue: 'cdn',
-        note: '「上传到证书管理」只新建一张证书；「更新证书内容（证书ID不变）」原地替换内容，需腾讯云加白；「更新证书内容（生成新的ID）」上传新证书并替换关联资源，部署成功后可自动删除旧证书。',
       },
       {
         key: 'regionid',
@@ -2886,7 +2885,7 @@ export const DEPLOY_META: Record<string, DeployProviderMeta> = {
     name: '网宿科技',
     category: 'cloud',
     description: '支持部署到网宿CDN',
-    note: '适用产品：网页加速、下载分发、全站加速、点播分发、直播分发、上传加速、移动加速、上网加速、S-P2P、PCDN、应用性能管理、WEB应用防火墙、BotGuard爬虫管理、WSS、DMS、DDoS云清洗、应用加速、应用安全加速解决方案、IPv6一体化解决方案、电商安全加速解决方案、金融安全加速解决方案、政企安全加速解决方案、DDoS云清洗(非网站业务)、区块链安全加速解决方案、IPv6安全加速解决方案、CDN Pro。暂不支持AKSK鉴权。',
+    note: '暂不支持AKSK鉴权',
     fields: [
       {
         key: 'username',
