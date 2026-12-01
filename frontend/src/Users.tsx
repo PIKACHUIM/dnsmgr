@@ -245,7 +245,7 @@ export function Users({ session, onExpired }: Props) {
           </select>
         </label>
         <label className="form-field"><span>到期日期（可选）</span><input type="date" value={expires} onChange={(event) => setExpires(event.target.value)} /></label>
-        <label className="notice-channel-option"><input type="checkbox" checked={isApi} onChange={(event) => setIsApi(event.target.checked)} /><span>启用旧版签名 API</span></label>
+        <label className="form-toggle"><input type="checkbox" checked={isApi} onChange={(event) => setIsApi(event.target.checked)} /><span>启用旧版签名 API</span></label>
         <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy}>{busy ? '正在保存…' : '创建用户'}</button><button className="button button-quiet" type="button" disabled={busy} onClick={() => setCreating(false)}>取消</button><span>API 用户的密钥只在创建或轮换时显示一次。</span></div>
       </form>
     </Modal>}
@@ -264,9 +264,9 @@ export function Users({ session, onExpired }: Props) {
         </label>
         <label className="form-field"><span>到期日期</span><input type="date" value={editExpires} onChange={(event) => setEditExpires(event.target.value)} /></label>
         <label className="form-field"><span>重置密码（留空不修改）</span><input type="password" value={editPassword} onChange={(event) => setEditPassword(event.target.value)} placeholder="12–72 字节" autoComplete="new-password" /></label>
-        <label className="notice-channel-option"><input type="checkbox" checked={editApi} onChange={(event) => setEditApi(event.target.checked)} /><span>启用旧版签名 API</span></label>
-        {editApi && <label className="notice-channel-option"><input type="checkbox" checked={rotateApiKey} onChange={(event) => setRotateApiKey(event.target.checked)} /><span>轮换 API Key</span></label>}
-        <label className="notice-channel-option"><input type="checkbox" checked={resetTotp} onChange={(event) => setResetTotp(event.target.checked)} /><span>解绑动态口令</span></label>
+        <label className="form-toggle"><input type="checkbox" checked={editApi} onChange={(event) => setEditApi(event.target.checked)} /><span>启用旧版签名 API</span></label>
+        {editApi && <label className="form-toggle"><input type="checkbox" checked={rotateApiKey} onChange={(event) => setRotateApiKey(event.target.checked)} /><span>轮换 API Key</span></label>}
+        <label className="form-toggle"><input type="checkbox" checked={resetTotp} onChange={(event) => setResetTotp(event.target.checked)} /><span>解绑动态口令</span></label>
         <div className="form-actions">
           <button className="button button-primary" type="submit" disabled={busy}>{busy ? '正在保存…' : '保存修改'}</button>
           <button className="button button-quiet" type="button" disabled={busy} onClick={() => setEditing(null)}>取消</button>

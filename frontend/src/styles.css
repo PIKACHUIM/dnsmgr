@@ -615,6 +615,24 @@ a.button:hover { text-decoration: none; }
 .dns-form input:focus,
 .dns-form select:focus,
 .dns-form textarea:focus { border-color: var(--color-accent); }
+.dns-form > h3 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 15px; font-weight: 600; }
+/* 系统设置：分渠道卡片 */
+.notify-form { gap: 14px; }
+.notify-section { grid-column: 1 / -1; display: grid; gap: 14px; min-width: 0; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.notify-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notify-section-head h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.notify-section-head .icon { width: 16px; height: 16px; }
+.notify-state { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 2px 9px; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-muted); font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.notify-state.is-on { border-color: transparent; background: var(--color-accent-soft); color: var(--color-accent); }
+.notify-field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 16px; min-width: 0; }
+.form-field-wide { grid-column: 1 / -1; }
+.form-toggle { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-subtle); font-size: var(--font-sm); font-weight: 500; cursor: pointer; }
+.form-toggle input { width: 18px; height: 18px; min-height: 18px; flex: 0 0 auto; margin: 0; padding: 0; accent-color: var(--color-accent); }
+.form-toggle small { margin-left: auto; color: var(--color-muted); font-size: var(--font-xs); font-weight: 400; }
+.form-check-row { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-top: 12px; border-top: 1px dashed var(--color-border); }
+.form-check { display: inline-flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: var(--font-xs); cursor: pointer; }
+.form-check.is-disabled { cursor: default; opacity: .5; }
+.form-check input { width: 16px; height: 16px; min-height: 16px; flex: 0 0 auto; margin: 0; padding: 0; accent-color: var(--color-accent); }
 .certificate-security-note { margin: 0; padding: 16px 0 0; }
 .deploy-provider-hint { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: var(--font-xs); line-height: 1.7; }
 .certificate-import-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -771,3 +789,6 @@ a.button:hover { text-decoration: none; }
   .panel-heading-actions .panel-meta { display: none; }
   .auth-preference-row { top: 16px; right: 16px; }
 }
+
+/* 按钮内图标跟随按钮文字色，避免被面板标题的弱化色覆盖 */
+.button .icon { width: 17px; height: 17px; color: currentColor; }
