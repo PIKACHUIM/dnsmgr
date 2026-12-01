@@ -650,16 +650,13 @@ a.button:hover { text-decoration: none; }
 .certificate-confirm input { width: 18px; min-height: 18px; height: 18px; flex: 0 0 auto; margin: 0; accent-color: var(--color-accent); }
 .certificate-domain-field { grid-column: 1 / -1; }
 .certificate-domain-field textarea { min-height: 112px; }
-.certificate-account-list, .certificate-issuance-list { display: grid; gap: 10px; padding: 16px 0 0; }
-.certificate-issuance-list-inline { padding: 16px 0 14px; border-bottom: 1px solid var(--color-border); }
-.certificate-account-card, .certificate-issuance-card { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.certificate-account-list { display: grid; gap: 10px; padding: 16px 0 0; }
+.certificate-account-card { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
 .certificate-account-card { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
 .certificate-account-card > div:first-child strong, .certificate-account-card > div:first-child > span { display: block; }
 .certificate-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .certificate-account-actions > a { font-size: var(--font-xs); overflow-wrap: anywhere; }
 .certificate-account-actions .certificate-confirm { flex: 1 1 220px; }
-.certificate-issuance-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.certificate-issuance-heading > div:first-child > strong, .certificate-issuance-heading > div:first-child > span { display: block; }
 .certificate-order-error { margin: 0; color: var(--color-warning); }
 .certificate-auto-progress { margin: 0; color: var(--color-accent); }
 .certificate-issuance-log { display: grid; gap: 4px; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--color-border); list-style: none; }
@@ -729,9 +726,8 @@ a.button:hover { text-decoration: none; }
   .totp-unknown { align-items: stretch; flex-direction: column; padding: 16px 0; }
   .certificate-security-note { padding: 14px 0 0; }
   .certificate-import-form, .certificate-setup-form { grid-template-columns: minmax(0, 1fr); padding: 16px 0 0; }
-  .certificate-account-list, .certificate-issuance-list { padding: 12px 0 0; }
+  .certificate-account-list { padding: 12px 0 0; }
   .certificate-account-card { grid-template-columns: minmax(0, 1fr); }
-  .certificate-issuance-heading { flex-direction: column; }
 }
 
 /* 主题与语言切换 */
@@ -800,3 +796,16 @@ a.button:hover { text-decoration: none; }
 
 .table-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--color-accent); font-size: var(--font-xs); line-height: 1.8; cursor: pointer; }
 .table-link:hover { text-decoration: underline; }
+
+.truncate-line { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issuance-log-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; font-size: var(--font-sm); color: var(--color-muted); }
+.issuance-log-summary strong { color: var(--color-text); }
+
+/* 证书订单：单表合并签发任务与已签发证书 */
+.certificate-orders-table { table-layout: fixed; }
+.certificate-orders-table th:nth-child(1) { width: 27%; }
+.certificate-orders-table th:nth-child(2) { width: 24%; }
+.certificate-orders-table th:nth-child(3) { width: 23%; }
+.certificate-orders-table th:nth-child(4) { width: 26%; }
+.certificate-orders-table .certificate-order-actions { flex-wrap: wrap; justify-content: flex-end; }
+.certificate-orders-table .truncate-line { max-width: 100%; }
