@@ -39,6 +39,12 @@ function date(value: number | null): string {
   return value === null ? '—' : new Date(value * 1000).toLocaleString();
 }
 
+const RUN_STATUS_LABELS: Record<string, string> = { pending: '等待', running: '运行中', succeeded: '成功', failed: '失败' };
+
+function runStatusLabel(status: string): string {
+  return RUN_STATUS_LABELS[status] ?? status;
+}
+
 function useSessionError(onExpired: (message: string) => void) {
   return useCallback((failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 401) onExpired('会话已失效，请重新登录。');
@@ -282,6 +288,7 @@ export function DeployTasks({ session, onExpired }: Props) {
   const [target, setTarget] = useState('');
   const [config, setConfig] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<DeployTask | null>(null);
+  const [historyTask, setHistoryTask] = useState<DeployTask | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -453,7 +460,7 @@ export function DeployTasks({ session, onExpired }: Props) {
                 <label className="certificate-confirm"><input type="checkbox" checked={task.enabled} disabled={busy} onChange={(event) => void patch(task, { enabled: event.target.checked })} />启用</label>
                 <label className="certificate-confirm"><input type="checkbox" checked={task.autoDeploy} disabled={busy} onChange={(event) => void patch(task, { autoDeploy: event.target.checked })} />自动</label>
               </td>
-              <td><span>{task.lastStatus ?? '未运行'}</span><span className="value-detail">{date(task.lastRunAt)}</span>{task.lastError && <span className="value-detail certificate-order-error">{task.lastError}</span>}</td>
+              <td><span className={task.lastStatus === 'failed' ? 'certificate-order-error' : ''}>{task.lastStatus ? runStatusLabel(task.lastStatus) : '未运行'}</span><span className="value-detail">{date(task.lastRunAt)}</span><button className="table-link" type="button" onClick={() => setHistoryTask(task)}>查看历史</button></td>
               <td className="certificate-order-actions">
                 <button className="button button-secondary" type="button" disabled={busy} onClick={() => openTask(task)}>编辑</button>
                 <button className="button button-secondary" type="button" disabled={busy} onClick={() => void run(task)}>立即部署</button>
@@ -461,21 +468,6 @@ export function DeployTasks({ session, onExpired }: Props) {
               </td>
             </tr>)}</tbody>
           </table></div>}
-    </section>
-    <section className="panel" aria-labelledby="deploy-run-title">
-      <div className="panel-heading"><div><h2 id="deploy-run-title">运行记录</h2></div><span className="panel-meta">最近 50 条</span></div>
-      {runs.length === 0 ? <div className="panel-empty">还没有部署运行记录。</div>
-        : <div className="table-wrap"><table className="data-table certificate-table">
-          <thead><tr><th>运行</th><th>任务</th><th>状态</th><th>执行者</th><th>时间</th><th>说明</th></tr></thead>
-          <tbody>{runs.map((run) => <tr key={run.id}>
-            <td className="mono">#{run.id}</td>
-            <td className="mono">#{run.taskId}</td>
-            <td>{run.status}</td>
-            <td>{run.claimedBy ?? '—'}</td>
-            <td>{date(run.startedAt)}<span className="value-detail">结束 {date(run.finishedAt)}</span></td>
-            <td>{run.detail ?? '—'}</td>
-          </tr>)}</tbody>
-        </table></div>}
     </section>
     <section className="panel" aria-labelledby="executor-token-title">
       <div className="panel-heading"><div><h2 id="executor-token-title">执行器接入</h2><InfoTip label="执行器接入说明" text="执行器定期调用 POST /api/v1/executor/claim 领取任务，完成后调用 POST /api/v1/executor/report 回报结果。请求头使用 Authorization: Bearer <token>。轮换后旧令牌立即失效。" /></div><span className="panel-meta">Bearer Token</span></div>
@@ -500,6 +492,21 @@ export function DeployTasks({ session, onExpired }: Props) {
           onChange={(value) => setConfig((current) => ({ ...current, [field.key]: value }))} />)}
         <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy || !name.trim() || !accountId || !orderId}>{busy ? '正在保存…' : editing ? '保存修改' : '创建部署任务'}</button><button className="button button-quiet" type="button" disabled={busy} onClick={() => { setTaskOpen(false); setEditing(null); }}>取消</button></div>
       </form>
+    </Modal>}
+    {historyTask && <Modal title={`运行记录：${historyTask.name}`} wide onClose={() => setHistoryTask(null)}>
+      {historyTask.lastError && <p className="form-hint certificate-order-error">{historyTask.lastError}</p>}
+      {runs.filter((run) => run.taskId === historyTask.id).length === 0
+        ? <div className="panel-empty">该任务还没有运行记录。</div>
+        : <div className="table-wrap"><table className="data-table certificate-table">
+          <thead><tr><th>运行</th><th>状态</th><th>执行者</th><th>时间</th><th>说明</th></tr></thead>
+          <tbody>{runs.filter((run) => run.taskId === historyTask.id).map((run) => <tr key={run.id}>
+            <td className="mono">#{run.id}</td>
+            <td>{runStatusLabel(run.status)}</td>
+            <td>{run.claimedBy ?? '—'}</td>
+            <td>{date(run.startedAt)}<span className="value-detail">结束 {date(run.finishedAt)}</span></td>
+            <td>{run.detail ?? '—'}</td>
+          </tr>)}</tbody>
+        </table></div>}
     </Modal>}
   </>;
 }

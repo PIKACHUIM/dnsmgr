@@ -537,6 +537,7 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
   return <>
     {error && <div className="notice notice-error" role="alert">{error}</div>}
     {notice && <div className="notice" role="status">{notice}</div>}
+    {accountsOnly && <>
     <section className="panel" aria-labelledby="acme-account-title">
       <div className="panel-heading"><div><h2 id="acme-account-title">ACME 账户</h2><InfoTip label="ACME 账户说明" text="支持 Let's Encrypt、ZeroSSL、Google Trust Services、LiteSSL 与自定义 ACME。生产 CA 需明确选择并确认后才会发起请求。" /></div><button className="button button-primary" type="button" disabled={busy} onClick={() => { setAccountEmail(''); setConfirmProduction(false); setError(''); setNotice(''); setAccountOpen(true); }}><Icon name="plus" />添加账户</button></div>
       {accounts.length === 0 ? <div className="panel-empty">还没有 ACME 账户。</div> : null}
@@ -555,12 +556,13 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
         </div>
       </article>)}</div>}
     </section>
-    {accountsOnly && <CertificateCname session={session} onExpired={onExpired} />}
+    <CertificateCname session={session} onExpired={onExpired} />
+    </>}
     {!accountsOnly && <>
-    <section className="panel" aria-labelledby="acme-issuance-title">
-      <div className="panel-heading"><div><h2 id="acme-issuance-title">申请新证书</h2><InfoTip label="签发说明" text="「自动完成签发」会逐个域名重复「读取授权 → 写 TXT → 通知验证 → 清理 TXT」，写入 TXT 后等待权威 DNS 生效再验证；已开启站点定时任务（系统设置 → Cron）时，关闭本页后仍会继续推进。遇到结果未知或需要核对的 DNS 状态会停下并要求人工处理。" /></div><button className="button button-primary" type="button" disabled={busy || accounts.every((account) => account.status !== 'ready')} onClick={() => { setError(''); setNotice(''); setOrderOpen(true); }}><Icon name="plus" />申请证书</button></div>
-      <div className="certificate-issuance-list">
-        {issuances.length === 0 ? <div className="panel-empty">尚无 ACME 签发任务。</div> : issuances.map((order) => {
+    <section className="panel" aria-labelledby="certificate-orders-title">
+      <div className="panel-heading"><div><h2 id="certificate-orders-title">证书订单</h2><InfoTip label="签发说明" text="「申请证书」会逐个域名重复「读取授权 → 写 TXT → 通知验证 → 清理 TXT」，写入 TXT 后等待权威 DNS 生效再验证；已开启站点定时任务（系统设置 → Cron）时，关闭本页后仍会继续推进。遇到结果未知或需要核对的 DNS 状态会停下并要求人工处理。" /></div><div className="panel-heading-actions"><span className="panel-meta">共 {items.length} 条</span><button className="button button-primary" type="button" disabled={busy || accounts.every((account) => account.status !== 'ready')} onClick={() => { setError(''); setNotice(''); setOrderOpen(true); }}><Icon name="plus" />申请证书</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setError(''); setNotice(''); setRenewOpen(true); }}><Icon name="sliders" />续签设置</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setFullchain(''); setPrivateKey(''); setError(''); setNotice(''); setImportOpen(true); }}><Icon name="plus" />导入证书</button></div></div>
+      {issuances.length > 0 && <div className="certificate-issuance-list certificate-issuance-list-inline">
+        {issuances.map((order) => {
           const step = issuanceStep(order);
           const auto = canAutoAdvance(order);
           const canCancel = ['draft','outcome_unknown','failed'].includes(order.status) && !order.needsDnsCleanup;
@@ -589,10 +591,7 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
             </ol>}
           </article>;
         })}
-      </div>
-    </section>
-    <section className="panel" aria-labelledby="certificate-orders-title">
-      <div className="panel-heading"><div><h2 id="certificate-orders-title">证书订单</h2></div><div className="panel-heading-actions"><span className="panel-meta">共 {items.length} 条</span><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setError(''); setNotice(''); setRenewOpen(true); }}><Icon name="sliders" />续签设置</button><button className="button button-primary" type="button" disabled={busy} onClick={() => { setFullchain(''); setPrivateKey(''); setError(''); setNotice(''); setImportOpen(true); }}><Icon name="plus" />导入证书</button></div></div>
+      </div>}
       {loading ? <div className="panel-loading" role="status"><span className="spinner" />正在读取证书订单…</div>
         : items.length === 0 ? <div className="panel-empty">还没有证书订单。可导入一份已签发的 PEM 证书和匹配私钥。</div>
           : <div className="table-wrap"><table className="data-table certificate-table">

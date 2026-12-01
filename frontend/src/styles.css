@@ -460,7 +460,7 @@ a.button:hover { text-decoration: none; }
 .overview-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: var(--space-5); margin-bottom: var(--space-5); }
 .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); margin-bottom: var(--space-5); }
 .panel { min-width: 0; padding: 0 var(--panel-gutter) var(--panel-gutter); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--shadow-panel); }
-.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 62px; margin: 0 calc(var(--panel-gutter) * -1); padding: 17px var(--panel-gutter); border-bottom: 1px solid var(--color-border); }
+.panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 62px; margin: 0 calc(var(--panel-gutter) * -1); padding: 17px var(--panel-gutter); border-bottom: 1px solid var(--color-border); }
 .panel-heading > div { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .panel-heading .icon { width: 18px; height: 18px; color: var(--color-muted); }
 .panel-heading h2 { font-size: 16px; }
@@ -651,6 +651,7 @@ a.button:hover { text-decoration: none; }
 .certificate-domain-field { grid-column: 1 / -1; }
 .certificate-domain-field textarea { min-height: 112px; }
 .certificate-account-list, .certificate-issuance-list { display: grid; gap: 10px; padding: 16px 0 0; }
+.certificate-issuance-list-inline { padding: 16px 0 14px; border-bottom: 1px solid var(--color-border); }
 .certificate-account-card, .certificate-issuance-card { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
 .certificate-account-card { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
 .certificate-account-card > div:first-child strong, .certificate-account-card > div:first-child > span { display: block; }
@@ -683,9 +684,12 @@ a.button:hover { text-decoration: none; }
 .login-captcha-toggle { display: flex; align-items: center; gap: 10px; font-size: var(--font-sm); font-weight: 500; }
 .dns-form .login-captcha-toggle input { width: 20px; height: 20px; min-height: 20px; flex: 0 0 auto; padding: 0; accent-color: var(--color-accent); }
 .login-captcha-setting .form-hint { margin-top: 8px; }
-.dns-search { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 14px; max-width: 760px; }
+.dns-search { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 14px; max-width: none; }
 .dns-search input,
-.dns-search select { flex: 1 1 160px; min-height: 40px; padding: 7px 11px; border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--font-sm); }
+.dns-search select { flex: 1 1 160px; min-width: 0; min-height: 40px; padding: 7px 11px; border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--font-sm); }
+.dns-search .button,
+.dns-search button,
+.dns-search > span { flex: 0 0 auto; }
 .dns-batch { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-subtle); }
 .dns-batch select,
 .dns-batch input { min-height: 36px; padding: 6px 10px; border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--font-sm); }
@@ -701,7 +705,7 @@ a.button:hover { text-decoration: none; }
 .record-value { max-width: 320px; word-break: break-all; font-family: var(--font-mono); font-size: var(--font-xs); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
 .pagination { display: flex; align-items: center; gap: 12px; margin-top: 14px; color: var(--color-muted); font-size: var(--font-xs); }
-.page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 18px 0 16px; color: var(--color-muted); font-size: var(--font-sm); }
+.page-tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; margin: 18px 0 16px; color: var(--color-muted); font-size: var(--font-sm); overflow-x: auto; }
 .tool-field { display: inline-flex; align-items: center; gap: 8px; color: var(--color-muted); }
 .tool-field select { min-height: 38px; max-width: 320px; padding: 7px 10px; border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font-size: var(--font-sm); }
 .totp-state { display: flex; align-items: center; gap: 9px; padding: 18px 0 4px; color: var(--color-success); font-size: var(--font-sm); }
@@ -756,7 +760,7 @@ a.button:hover { text-decoration: none; }
 }
 
 /* 面板内操作区 */
-.panel-heading-actions { display: flex; align-items: center; gap: var(--space-3); flex: 0 0 auto; }
+.panel-heading-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-3); flex: 0 0 auto; }
 .panel-heading-actions .panel-meta { max-width: none; }
 .panel-heading-actions .button { min-height: 38px; padding: 6px 14px; font-size: var(--font-xs); }
 .panel-heading-actions .button .icon { width: 16px; height: 16px; }
@@ -792,3 +796,11 @@ a.button:hover { text-decoration: none; }
 
 /* 按钮内图标跟随按钮文字色，避免被面板标题的弱化色覆盖 */
 .button .icon { width: 17px; height: 17px; color: currentColor; }
+
+@media (max-width: 650px) {
+  .dns-search input,
+  .dns-search select { flex: 1 1 130px; }
+}
+
+.table-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--color-accent); font-size: var(--font-xs); line-height: 1.8; cursor: pointer; }
+.table-link:hover { text-decoration: underline; }

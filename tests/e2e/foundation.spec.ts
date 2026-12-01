@@ -176,10 +176,8 @@ test('initialization, login, session restore, responsive navigation and logout',
   await page.getByRole('menuitemradio', { name: '简体中文' }).click();
   await expect(page.locator('.nav-group h2').first()).toHaveText('域名管理');
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN');
-  await page.getByRole('link', { name: '证书订单' }).click();
+  await page.getByRole('link', { name: '证书账户' }).click();
   await expect(page.getByRole('heading', { name: 'ACME 账户' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '申请新证书' })).toBeVisible();
-  await expect(page.getByText('尚无 ACME 签发任务。')).toBeVisible();
   await page.getByRole('button', { name: '添加账户' }).click();
   const acmeDialog = page.getByRole('dialog', { name: '创建 ACME 账户' });
   await expect(acmeDialog).toBeVisible();
@@ -195,6 +193,9 @@ test('initialization, login, session restore, responsive navigation and logout',
   await expect(acmeDialog.getByRole('button', { name: '创建 ACME 账户' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(acmeDialog).toHaveCount(0);
+  await page.getByRole('link', { name: '证书订单' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '证书订单' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '申请证书' })).toBeVisible();
   await page.getByRole('button', { name: '导入证书' }).click();
   const importDialog = page.getByRole('dialog', { name: '导入已签发证书' });
   await expect(importDialog).toBeVisible();
@@ -235,7 +236,7 @@ test('initialization, login, session restore, responsive navigation and logout',
   await expect(deployAccountDialog).toHaveCount(0);
   await page.goto('/cert/deploytask');
   await expect(page.getByRole('heading', { level: 1, name: '部署任务' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '运行记录' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '运行记录' })).toHaveCount(0);
   await page.goto('/domain/category');
   await expect(page.getByRole('heading', { level: 1, name: '域名账号' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '分类列表' })).toBeVisible();
