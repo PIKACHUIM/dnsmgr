@@ -5,7 +5,7 @@ import { decrypt, encrypt } from './security/crypto';
 import { nowSeconds } from './security/auth';
 import { queueNotification } from './notify/certificate';
 import { deployProvider } from './deploy/registry';
-import type { DeployTaskConfig } from './deploy/types';
+import { DeployRetryLaterError, type DeployTaskConfig } from './deploy/types';
 
 export const EXECUTOR_TOKEN_SETTING = 'executor_token_cipher';
 const EXECUTOR_TOKEN_PURPOSE = 'executor-token/v1';
@@ -237,6 +237,7 @@ export async function runDeployTask(
           log: (message: string) => logs.push(message),
           state,
           saveConfig: (patch: Record<string, string>) => { Object.assign(configPatch, patch); },
+          remainingMs: () => c.env.BUDGET?.remainingMs() ?? 25_000,
         });
       } finally {
         const statements = [
@@ -272,8 +273,16 @@ export async function runDeployTask(
     return { ok: true, detail, runId };
   } catch (error) {
     const detail = error instanceof Error ? error.message : '部署失败';
+    const retryLater = error instanceof DeployRetryLaterError;
+    const previous = await c.get('db').query<{ id: number }>(
+      `SELECT id FROM cert_deploy_runs WHERE task_id=? AND status='failed' AND id<>? AND started_at>?`,
+      [task.id, runId, nowSeconds() - 3600],
+    ).catch(() => [] as { id: number }[]);
     await finishRun(c, runId, false, detail, task.id);
-    await queueNotification(c.get('db'), 'deploy', '证书自动部署失败', `${task.name}：${detail}`);
+    // 可自动重试的失败先不打扰用户；连续失败 3 次或确定性错误（且 1 小时内没报过）才发通知。
+    if (retryLater ? previous.length >= 2 : previous.length === 0) {
+      await queueNotification(c.get('db'), 'deploy', '证书自动部署失败', `${task.name}：${detail}`);
+    }
     return { ok: false, detail, runId };
   }
 }
@@ -301,6 +310,11 @@ async function readDeployWindow(c: Context<AppEnv>): Promise<{ start: number; en
   };
 }
 
+/** 失败后自动重试：5 分钟后重来，24 小时内最多 12 次；避免永久性配置错误无限刷接口。 */
+const DEPLOY_RETRY_DELAY_SECONDS = 300;
+const DEPLOY_RETRY_WINDOW_SECONDS = 86_400;
+const DEPLOY_RETRY_LIMIT = 12;
+
 export async function executeDeployDue(
   c: Context<AppEnv>, limit = 2, options: { ignoreWindow?: boolean } = {},
 ): Promise<{ ran: number; skipped?: string }> {
@@ -311,17 +325,27 @@ export async function executeDeployDue(
       return { ran: 0, skipped: 'OUTSIDE_DEPLOY_WINDOW' };
     }
   }
+  const now = nowSeconds();
   const tasks = await c.get('db').query<DeployTaskRow>(
     `${DUE_TASKS_SQL} AND t.auto_deploy=1
-      AND (t.last_run_at IS NULL OR t.last_run_at<o.updated_at)
       AND NOT EXISTS (SELECT 1 FROM cert_deploy_runs r WHERE r.task_id=t.id AND r.status IN ('pending','running'))
-      ORDER BY t.id LIMIT ?`, [limit],
+      AND (
+        t.last_run_at IS NULL OR t.last_run_at<o.updated_at
+        OR (t.last_status='failed' AND t.last_run_at<?
+          AND (SELECT COUNT(*) FROM cert_deploy_runs r2
+            WHERE r2.task_id=t.id AND r2.status='failed' AND r2.started_at>?)<?)
+      )
+      ORDER BY t.id LIMIT ?`,
+    [now - DEPLOY_RETRY_DELAY_SECONDS, now - DEPLOY_RETRY_WINDOW_SECONDS, DEPLOY_RETRY_LIMIT, limit],
   );
   let ran = 0;
   for (const task of tasks) {
+    // 走重试分支的任务，last_run_at 已经晚于证书更新时间，必须强制领取才不会被当成「证书未更新」。
+    const retrying = task.last_status === 'failed' && task.last_run_at !== null && task.last_run_at >= task.cert_updated_at;
     if (task.account_type === 'executor') {
       const now = nowSeconds();
-      const claimed = await c.get('db').execute(claimTaskStatement(task, 'pending').sql, claimTaskStatement(task, 'pending').args);
+      const claim = claimTaskStatement(task, 'pending', retrying);
+      const claimed = await c.get('db').execute(claim.sql, claim.args);
       if (claimed.changes !== 1) continue;
       const inserted = await c.get('db').execute(
         `INSERT INTO cert_deploy_runs (task_id,status,detail,started_at) VALUES (?,'pending',?,?) RETURNING id`,
@@ -331,7 +355,7 @@ export async function executeDeployDue(
       continue;
     }
     try {
-      await runDeployTask(c, task);
+      await runDeployTask(c, task, { force: retrying });
       ran += 1;
     } catch {
       continue;

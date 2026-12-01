@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import type { Bindings, RequestBudget } from '../src/core/types';
 import { environment } from '../src/platform/runtime';
-import { deployWindowAllows } from '../src/deploy';
+import { deployWindowAllows, executeDeployDue } from '../src/deploy';
 import { encrypt } from '../src/security/crypto';
 import { createTestDatabase } from './helpers/sqlite';
 
@@ -124,6 +124,31 @@ describe('certificate deployment and executor', () => {
     const accountInUse = await send(`/api/v1/cert/deploy/accounts/${accountId}`, 'DELETE', {});
     expect(accountInUse.status).toBe(409);
     expect((await accountInUse.json()).reason).toBe('DEPLOY_ACCOUNT_IN_USE');
+  });
+
+  it('retries a failed automatic deployment only after the backoff window', async () => {
+    const accountId = await createAccount({ name: 'webhook-retry', type: 'webhook', url: 'https://deploy.example/hook' });
+    const created = await send('/api/v1/cert/deploy/tasks', 'POST', {
+      name: 'retry-task', accountId, certificateOrderId: certId, autoDeploy: true,
+    });
+    const taskId = (await created.json() as { id: number }).id;
+    webhookStatus = 500;
+    const first = await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {});
+    expect((await first.json() as { ok: boolean }).ok).toBe(false);
+
+    const context = {
+      env: environment(bindings, 'local'),
+      get: (key: string) => (key === 'db' ? testDb.db : undefined),
+    } as unknown as Parameters<typeof executeDeployDue>[0];
+
+    const now = Math.floor(Date.now() / 1000);
+    await testDb.db.execute('UPDATE cert_deploy_tasks SET last_status=\'failed\',last_run_at=? WHERE id=?', [now - 60, taskId]);
+    expect((await executeDeployDue(context, 2)).ran).toBe(0);
+
+    await testDb.db.execute('UPDATE cert_deploy_tasks SET last_run_at=? WHERE id=?', [now - 600, taskId]);
+    expect((await executeDeployDue(context, 2)).ran).toBe(1);
+    expect(await testDb.db.query<{ status: string }>('SELECT status FROM cert_deploy_runs ORDER BY id'))
+      .toEqual([{ status: 'failed' }, { status: 'failed' }]);
   });
 
   it('queues executor jobs behind a bearer token and records the reported result', async () => {

@@ -1,6 +1,8 @@
 import forge from 'node-forge';
 import { deployMeta } from '../metadata';
-import { requireField, type DeployMaterial, type DeployProvider, type DeployRuntime, type DeployTaskConfig } from '../types';
+import {
+  DeployRetryLaterError, requireField, type DeployMaterial, type DeployProvider, type DeployRuntime, type DeployTaskConfig,
+} from '../types';
 
 const encoder = new TextEncoder();
 
@@ -255,13 +257,41 @@ interface BoundResources {
   regions: { ResourceType: string; Regions: string[] }[];
 }
 
-/** PHP 侧最长轮询 60–120 秒；Workers 请求预算只有 25 秒，这里按次数封顶并提前返回 null。 */
-const SYNC_POLL_ATTEMPTS = 10;
+type BoundResourceQuery =
+  | { state: 'ready'; resources: BoundResources }
+  | { state: 'pending'; taskId: string };
+
+/**
+ * 腾讯云的「关联云资源」查询是异步任务，PHP 侧最长轮询 120 秒；
+ * Worker 单请求只有 25 秒/50 次子请求，因此这里只轮询到预算见底，
+ * 没查完就把 TaskId 存进 state，由下一次运行接着查，绝不把「没查完」当成「没有关联资源」。
+ */
+const SYNC_POLL_INTERVAL_MS = 2_000;
+const SYNC_POLL_RESERVE_MS = 8_000;
+const SYNC_POLL_MAX_ATTEMPTS = 20;
+const BIND_TASK_STATE = 'bind_task_id';
+const BIND_CERT_STATE = 'bind_task_cert';
 const REGION_RESOURCE_TYPES = ['clb', 'tke', 'apigateway', 'waf', 'tcb', 'tse', 'cos', 'mqtt', 'scf', 'tdmq'];
 
-async function boundResources(
-  runtime: DeployRuntime, client: TencentClient, certId: string, attempts = SYNC_POLL_ATTEMPTS,
-): Promise<BoundResources | null> {
+function remainingBudget(runtime: DeployRuntime): number {
+  const value = runtime.remainingMs?.();
+  return typeof value === 'number' && Number.isFinite(value) ? value : 30_000;
+}
+
+function clearBindTask(runtime: DeployRuntime): void {
+  delete runtime.state[BIND_TASK_STATE];
+  delete runtime.state[BIND_CERT_STATE];
+}
+
+/** 创建或复用关联云资源查询任务：同一张证书未查完时复用上次的 TaskId，避免每次重跑都重新提交。 */
+async function ensureBindTask(
+  runtime: DeployRuntime, client: TencentClient, certId: string,
+): Promise<string> {
+  const saved = runtime.state[BIND_CERT_STATE] === certId ? runtime.state[BIND_TASK_STATE] : '';
+  if (saved) {
+    runtime.log(`复用上次未完成的关联云资源查询任务 TaskId=${saved}`);
+    return saved;
+  }
   const created = await tc3Request(runtime, client, 'CreateCertificateBindResourceSyncTask', {
     CertificateIds: [certId], IsCache: 1,
   });
@@ -270,8 +300,43 @@ async function boundResources(
   if (taskId === undefined || taskId === null || String(taskId) === '') {
     throw new Error('创建关联云资源查询任务失败：返回任务ID为空');
   }
+  runtime.state[BIND_TASK_STATE] = String(taskId);
+  runtime.state[BIND_CERT_STATE] = certId;
   runtime.log(`创建关联云资源查询任务成功 TaskId=${String(taskId)}`);
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  return String(taskId);
+}
+
+function collectBoundResources(result: Record<string, unknown>): BoundResources {
+  const types: string[] = [];
+  const regions: BoundResources['regions'] = [];
+  const entries = Array.isArray(result.BindResourceResult)
+    ? result.BindResourceResult as Record<string, unknown>[] : [];
+  for (const entry of entries) {
+    const resourceType = typeof entry.ResourceType === 'string' ? entry.ResourceType : '';
+    if (!resourceType) continue;
+    let total = 0;
+    const names: string[] = [];
+    const regionEntries = Array.isArray(entry.BindResourceRegionResult)
+      ? entry.BindResourceRegionResult as Record<string, unknown>[] : [];
+    for (const region of regionEntries) {
+      if (Number(region.TotalCount ?? 0) <= 0) continue;
+      total += Number(region.TotalCount ?? 0);
+      if (typeof region.Region === 'string' && region.Region) names.push(region.Region);
+    }
+    if (total <= 0) continue;
+    types.push(resourceType);
+    if (names.length > 0 && REGION_RESOURCE_TYPES.includes(resourceType)) {
+      regions.push({ ResourceType: resourceType, Regions: names });
+    }
+  }
+  return { types, regions };
+}
+
+async function queryBoundResources(
+  runtime: DeployRuntime, client: TencentClient, certId: string,
+): Promise<BoundResourceQuery> {
+  const taskId = await ensureBindTask(runtime, client, certId);
+  for (let attempt = 1; ; attempt += 1) {
     let data: Record<string, unknown>;
     try {
       data = await tc3Request(runtime, client, 'DescribeCertificateBindResourceTaskResult', { TaskIds: [taskId] });
@@ -282,49 +347,40 @@ async function boundResources(
       ? data.SyncTaskBindResourceResult as Record<string, unknown>[] : [];
     const result = results[0];
     if (!result) throw new Error('查询关联云资源任务结果失败：返回结果为空');
+    runtime.log(`查询关联云资源结果轮询中... 第${attempt}次，状态=${String(result.Status ?? '')}`);
     if (Number(result.Status) === 2) {
+      clearBindTask(runtime);
       const failure = result.Error as Record<string, unknown> | undefined;
       throw new Error(`关联云资源查询任务执行失败：${typeof failure?.Message === 'string' ? failure.Message : '未知错误'}`);
     }
     if (Number(result.Status) === 1) {
-      const types: string[] = [];
-      const regions: BoundResources['regions'] = [];
-      const entries = Array.isArray(result.BindResourceResult)
-        ? result.BindResourceResult as Record<string, unknown>[] : [];
-      for (const entry of entries) {
-        const resourceType = typeof entry.ResourceType === 'string' ? entry.ResourceType : '';
-        if (!resourceType) continue;
-        let total = 0;
-        const names: string[] = [];
-        const regionEntries = Array.isArray(entry.BindResourceRegionResult)
-          ? entry.BindResourceRegionResult as Record<string, unknown>[] : [];
-        for (const region of regionEntries) {
-          if (Number(region.TotalCount ?? 0) <= 0) continue;
-          total += Number(region.TotalCount ?? 0);
-          if (typeof region.Region === 'string' && region.Region) names.push(region.Region);
-        }
-        if (total <= 0) continue;
-        types.push(resourceType);
-        if (names.length > 0 && REGION_RESOURCE_TYPES.includes(resourceType)) {
-          regions.push({ ResourceType: resourceType, Regions: names });
-        }
-      }
-      return { types, regions };
+      clearBindTask(runtime);
+      return { state: 'ready', resources: collectBoundResources(result) };
     }
-    await sleep(1000);
+    if (attempt >= SYNC_POLL_MAX_ATTEMPTS) break;
+    if (remainingBudget(runtime) <= SYNC_POLL_RESERVE_MS + SYNC_POLL_INTERVAL_MS) break;
+    await sleep(SYNC_POLL_INTERVAL_MS);
   }
-  return null;
+  runtime.log(`关联云资源查询任务尚未完成 TaskId=${taskId}，已记录，稍后自动继续`);
+  return { state: 'pending', taskId };
 }
+
+function pendingQueryError(taskId: string): DeployRetryLaterError {
+  return new DeployRetryLaterError(
+    `关联云资源查询尚未完成（TaskId=${taskId}），本次未改动腾讯云证书，稍后会自动继续`,
+  );
+}
+
 
 /** product=update：用 UploadUpdateCertificateInstance 原地更新证书内容，CertificateId 保持不变。 */
 async function updateCertificateContent(
   runtime: DeployRuntime, client: TencentClient, taskConfig: DeployTaskConfig, material: DeployMaterial,
 ): Promise<void> {
   const certId = requireField(taskConfig, 'cert_id', '证书ID');
-  const resources = await boundResources(runtime, client, certId);
-  if (!resources) throw new Error('关联云资源查询任务超时未完成，请稍后重试');
-  const types = resources.types.filter((type) => type === 'clb');
-  const regions = resources.regions.filter((entry) => entry.ResourceType === 'clb');
+  const query = await queryBoundResources(runtime, client, certId);
+  if (query.state === 'pending') throw pendingQueryError(query.taskId);
+  const types = query.resources.types.filter((type) => type === 'clb');
+  const regions = query.resources.regions.filter((entry) => entry.ResourceType === 'clb');
   const payload: Record<string, unknown> = {
     OldCertificateId: certId,
     CertificatePublicKey: material.fullchain,
@@ -351,10 +407,9 @@ async function updateCertificateWithNewId(
   runtime: DeployRuntime, client: TencentClient, taskConfig: DeployTaskConfig, material: DeployMaterial,
 ): Promise<void> {
   const oldCertId = requireField(taskConfig, 'cert_id', '证书ID');
-  const resources = await boundResources(runtime, client, oldCertId, 12);
-  if (!resources) runtime.log('关联云资源查询任务超时，将跳过资源查询，仅上传新证书');
-  const types = resources?.types ?? [];
-  const regions = resources?.regions ?? [];
+  const query = await queryBoundResources(runtime, client, oldCertId);
+  if (query.state === 'pending') throw pendingQueryError(query.taskId);
+  const { types, regions } = query.resources;
 
   if (types.length === 0) {
     runtime.log('未检测到该证书关联的云资源实例，将仅上传新证书');
@@ -382,6 +437,7 @@ async function updateCertificateWithNewId(
     } catch (error) {
       runtime.log(`上传新证书失败：${error instanceof Error ? error.message : '请求失败'}`);
     }
+    // 与 PHP 一致：确认没有关联云资源时只上传新证书，按 delete_old_cert 决定是否删除旧证书。
     await deleteOldCertificate(runtime, client, taskConfig, oldCertId, newCertId);
     return;
   }
@@ -422,7 +478,11 @@ async function deleteOldCertificate(
   runtime: DeployRuntime, client: TencentClient, config: DeployTaskConfig, oldCertId: string, newCertId: string | null,
 ): Promise<void> {
   if (config.delete_old_cert !== '1') return;
-  if (newCertId && newCertId === oldCertId) {
+  if (!newCertId) {
+    runtime.log(`未回查到新证书ID，跳过删除旧证书 ${oldCertId}`);
+    return;
+  }
+  if (newCertId === oldCertId) {
     runtime.log('新证书ID与旧证书ID相同（证书内容未变），跳过删除');
     return;
   }

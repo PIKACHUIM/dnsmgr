@@ -63,7 +63,15 @@ export interface DeployRuntime {
   state: Record<string, string>;
   /** 覆盖任务配置（对应 PHP 的 $info['config']），在部署结束后写回 config_json。 */
   saveConfig(patch: Record<string, string>): void;
+  /** 本次请求剩余的可用毫秒数；平台没有预算信息时缺省。 */
+  remainingMs?: () => number;
 }
+
+/**
+ * 部署暂时无法完成（例如云厂商异步任务还没出结果），需要稍后重跑。
+ * 调度器会按退避时间自动重试，不再把它当成需要人工处理的失败。
+ */
+export class DeployRetryLaterError extends Error {}
 
 export interface DeployProvider {
   meta: DeployProviderMeta;

@@ -28,6 +28,9 @@ describe('native deploy drivers', () => {
   let panelStatus = 1;
   let tencentError = '';
   let tencentDeployFailure = false;
+  let bindStatus = 1;
+  let bindEmpty = false;
+  let budgetRemaining = 30_000;
   const certId = 777;
   const tencentAction = (call: RecordedCall) =>
     String((call.init.headers as Record<string, string> | undefined)?.['X-TC-Action'] ?? '');
@@ -38,6 +41,9 @@ describe('native deploy drivers', () => {
     panelStatus = 1;
     tencentError = '';
     tencentDeployFailure = false;
+    bindStatus = 1;
+    bindEmpty = false;
+    budgetRemaining = 30_000;
     const fetchMock = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const url = String(input);
       calls.push({ url, init });
@@ -72,8 +78,8 @@ describe('native deploy drivers', () => {
         }
         if (action === 'DescribeCertificateBindResourceTaskResult') {
           return new Response(JSON.stringify({ Response: { SyncTaskBindResourceResult: [{
-            Status: 1,
-            BindResourceResult: [{ ResourceType: 'clb', BindResourceRegionResult: [
+            Status: bindStatus,
+            BindResourceResult: bindEmpty ? [] : [{ ResourceType: 'clb', BindResourceRegionResult: [
               { Region: 'ap-guangzhou', TotalCount: 2 },
               { Region: 'ap-shanghai', TotalCount: 0 },
             ] }],
@@ -94,7 +100,7 @@ describe('native deploy drivers', () => {
       }
       throw new Error(`Unexpected fetch: ${url}`);
     }) as unknown as typeof fetch;
-    const budget: RequestBudget = { consume: () => {}, remainingMs: () => 30_000, fetch: fetchMock };
+    const budget: RequestBudget = { consume: () => {}, remainingMs: () => budgetRemaining, fetch: fetchMock };
     bindings = {
       DB_DRIVER: 'turso', DB_FORMAT: 'sql', TURSO_DATABASE_URL: 'https://test.invalid', TURSO_AUTH_TOKEN: 'test-token',
       APP_KEY: appKey, SETUP_TOKEN: 'test-install-token-32-characters!!', BUDGET: budget,
@@ -299,6 +305,74 @@ describe('native deploy drivers', () => {
     expect(JSON.parse(rows[0]!.config_json)).toEqual({
       product: 'update_new', cert_id: 'tencent-cert-new', delete_old_cert: '1',
     });
+  });
+
+  it('never reports success while the Tencent bind query is still running', async () => {
+    const accountId = await createAccount({
+      name: 'tencent-pending', type: 'tencent', SecretId: 'AKIDtest', SecretKey: 'secret-value',
+    });
+    const taskId = await createTask({
+      name: 'pending', accountId, certificateOrderId: certId,
+      config: { product: 'update_new', cert_id: 'tencent-cert-old', delete_old_cert: true },
+    });
+
+    bindStatus = 0;
+    budgetRemaining = 9_000;
+    calls = [];
+    const result = await (await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {})).json() as { ok: boolean; detail: string };
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('关联云资源查询尚未完成');
+    const actions = calls.map(tencentAction);
+    expect(actions).not.toContain('UploadCertificate');
+    expect(actions).not.toContain('UpdateCertificateInstance');
+    expect(actions).not.toContain('DeleteCertificate');
+
+    const pendingState = await testDb.db.query<{ info_json: string; config_json: string }>(
+      'SELECT info_json,config_json FROM cert_deploy_tasks WHERE id=?', [taskId]);
+    expect(JSON.parse(pendingState[0]!.info_json)).toEqual({
+      bind_task_id: 'sync-task-1', bind_task_cert: 'tencent-cert-old',
+    });
+    expect(JSON.parse(pendingState[0]!.config_json)).toMatchObject({ cert_id: 'tencent-cert-old' });
+
+    bindStatus = 1;
+    budgetRemaining = 30_000;
+    calls = [];
+    const retried = await (await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {})).json() as { ok: boolean; detail: string };
+    expect(retried.ok, retried.detail).toBe(true);
+    expect(calls.map(tencentAction)).not.toContain('CreateCertificateBindResourceSyncTask');
+    const poll = calls.find((call) => tencentAction(call) === 'DescribeCertificateBindResourceTaskResult')!;
+    expect(JSON.parse(String(poll.init.body))).toEqual({ TaskIds: ['sync-task-1'] });
+    expect(calls.map(tencentAction)).toContain('UpdateCertificateInstance');
+
+    const settled = await testDb.db.query<{ info_json: string; config_json: string }>(
+      'SELECT info_json,config_json FROM cert_deploy_tasks WHERE id=?', [taskId]);
+    expect(JSON.parse(settled[0]!.info_json)).toEqual({});
+    expect(JSON.parse(settled[0]!.config_json)).toMatchObject({ cert_id: 'tencent-cert-new' });
+  });
+
+  it('uploads only when the bind query finds no resource and never deletes on upload failure', async () => {
+    const accountId = await createAccount({
+      name: 'tencent-empty', type: 'tencent', SecretId: 'AKIDtest', SecretKey: 'secret-value',
+    });
+    const taskId = await createTask({
+      name: 'empty', accountId, certificateOrderId: certId,
+      config: { product: 'update_new', cert_id: 'tencent-cert-old', delete_old_cert: true },
+    });
+
+    bindEmpty = true;
+    calls = [];
+    const result = await (await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {})).json() as { ok: boolean; detail: string };
+    expect(result.ok, result.detail).toBe(true);
+    const actions = calls.map(tencentAction);
+    expect(actions).toContain('UploadCertificate');
+    expect(actions).not.toContain('UpdateCertificateInstance');
+    expect(actions).toContain('DeleteCertificate');
+
+    tencentError = '上传失败';
+    calls = [];
+    const failedUpload = await (await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {})).json() as { ok: boolean; detail: string };
+    expect(failedUpload.ok, failedUpload.detail).toBe(true);
+    expect(calls.map(tencentAction)).not.toContain('DeleteCertificate');
   });
 
   it('treats a repeated Tencent deployment as done when the previous record succeeded', async () => {
