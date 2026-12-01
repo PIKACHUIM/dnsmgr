@@ -185,7 +185,7 @@ async function postWebhook(c: Context<AppEnv>, config: DeployAccountConfig, payl
 }
 
 async function finishRun(
-  c: Context<AppEnv>, runId: number, ok: boolean, detail: string, taskId: number,
+  c: Context<AppEnv>, runId: number, ok: boolean, detail: string, taskId: number, taskStatus?: string,
 ): Promise<void> {
   const now = nowSeconds();
   await c.get('db').batch([
@@ -195,7 +195,7 @@ async function finishRun(
     },
     {
       sql: 'UPDATE cert_deploy_tasks SET last_status=?,last_error=?,updated_at=? WHERE id=?',
-      args: [ok ? 'succeeded' : 'failed', ok ? null : detail.slice(0, 200), now, taskId],
+      args: [taskStatus ?? (ok ? 'succeeded' : 'failed'), ok ? null : detail.slice(0, 200), now, taskId],
     },
   ]);
 }
@@ -273,14 +273,10 @@ export async function runDeployTask(
     return { ok: true, detail, runId };
   } catch (error) {
     const detail = error instanceof Error ? error.message : '部署失败';
+    // 只有「云厂商异步查询还没出结果」这类可以自己继续的情况才排队重试，其余失败保持一次一报。
     const retryLater = error instanceof DeployRetryLaterError;
-    const previous = await c.get('db').query<{ id: number }>(
-      `SELECT id FROM cert_deploy_runs WHERE task_id=? AND status='failed' AND id<>? AND started_at>?`,
-      [task.id, runId, nowSeconds() - 3600],
-    ).catch(() => [] as { id: number }[]);
-    await finishRun(c, runId, false, detail, task.id);
-    // 可自动重试的失败先不打扰用户；连续失败 3 次或确定性错误（且 1 小时内没报过）才发通知。
-    if (retryLater ? previous.length >= 2 : previous.length === 0) {
+    await finishRun(c, runId, false, detail, task.id, retryLater ? 'retry' : 'failed');
+    if (!retryLater) {
       await queueNotification(c.get('db'), 'deploy', '证书自动部署失败', `${task.name}：${detail}`);
     }
     return { ok: false, detail, runId };
@@ -310,10 +306,10 @@ async function readDeployWindow(c: Context<AppEnv>): Promise<{ start: number; en
   };
 }
 
-/** 失败后自动重试：5 分钟后重来，24 小时内最多 12 次；避免永久性配置错误无限刷接口。 */
+/** 云厂商异步任务没查完时排队重试：5 分钟后重来，24 小时内最多 24 次。 */
 const DEPLOY_RETRY_DELAY_SECONDS = 300;
 const DEPLOY_RETRY_WINDOW_SECONDS = 86_400;
-const DEPLOY_RETRY_LIMIT = 12;
+const DEPLOY_RETRY_LIMIT = 24;
 
 export async function executeDeployDue(
   c: Context<AppEnv>, limit = 2, options: { ignoreWindow?: boolean } = {},
@@ -331,17 +327,16 @@ export async function executeDeployDue(
       AND NOT EXISTS (SELECT 1 FROM cert_deploy_runs r WHERE r.task_id=t.id AND r.status IN ('pending','running'))
       AND (
         t.last_run_at IS NULL OR t.last_run_at<o.updated_at
-        OR (t.last_status='failed' AND t.last_run_at<?
-          AND (SELECT COUNT(*) FROM cert_deploy_runs r2
-            WHERE r2.task_id=t.id AND r2.status='failed' AND r2.started_at>?)<?)
+        OR (t.last_status='retry' AND t.last_run_at<?
+          AND (SELECT COUNT(*) FROM cert_deploy_runs r2 WHERE r2.task_id=t.id AND r2.started_at>?)<?)
       )
       ORDER BY t.id LIMIT ?`,
     [now - DEPLOY_RETRY_DELAY_SECONDS, now - DEPLOY_RETRY_WINDOW_SECONDS, DEPLOY_RETRY_LIMIT, limit],
   );
   let ran = 0;
   for (const task of tasks) {
-    // 走重试分支的任务，last_run_at 已经晚于证书更新时间，必须强制领取才不会被当成「证书未更新」。
-    const retrying = task.last_status === 'failed' && task.last_run_at !== null && task.last_run_at >= task.cert_updated_at;
+    // 排队重试的任务，last_run_at 已经晚于证书更新时间，必须强制领取才不会被当成「证书未更新」。
+    const retrying = task.last_status === 'retry';
     if (task.account_type === 'executor') {
       const now = nowSeconds();
       const claim = claimTaskStatement(task, 'pending', retrying);

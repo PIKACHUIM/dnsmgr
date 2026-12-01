@@ -333,6 +333,11 @@ describe('native deploy drivers', () => {
       bind_task_id: 'sync-task-1', bind_task_cert: 'tencent-cert-old',
     });
     expect(JSON.parse(pendingState[0]!.config_json)).toMatchObject({ cert_id: 'tencent-cert-old' });
+    const pendingTask = await testDb.db.query<{ last_status: string; last_error: string }>(
+      'SELECT last_status,last_error FROM cert_deploy_tasks WHERE id=?', [taskId]);
+    expect(pendingTask[0]!.last_status).toBe('retry');
+    expect(pendingTask[0]!.last_error).toContain('关联云资源查询尚未完成');
+    expect(await testDb.db.query<{ id: number }>('SELECT id FROM notification_outbox')).toEqual([]);
 
     bindStatus = 1;
     budgetRemaining = 30_000;
