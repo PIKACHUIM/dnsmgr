@@ -303,7 +303,7 @@ code { font-size: .91em; overflow-wrap: anywhere; }
 .icon { width: 20px; height: 20px; flex: 0 0 auto; }
 .section-kicker { color: var(--color-muted); font-size: var(--font-xs); font-weight: 600; letter-spacing: .09em; }
 .status-dot { display: inline-block; width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
-.button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 9px 16px; border: 1px solid transparent; border-radius: var(--radius-sm); font-size: var(--font-sm); line-height: 1.6; font-weight: 500; white-space: normal; text-align: center; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 9px 16px; border: 1px solid transparent; border-radius: var(--radius-sm); font-size: var(--font-sm); line-height: 1.6; font-weight: 500; white-space: nowrap; text-align: center; }
 a.button:hover { text-decoration: none; }
 .button-primary { color: var(--color-surface); background: var(--color-accent); border-color: var(--color-accent); }
 .button-primary:hover:not(:disabled) { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
@@ -645,7 +645,7 @@ a.button:hover { text-decoration: none; }
 .certificate-material-pfx .notice .button { margin-top: 10px; }
 .certificate-setup-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .certificate-setup-form .certificate-confirm,
-.certificate-confirm { display: flex; grid-column: 1 / -1; align-items: center; gap: 9px; color: var(--color-text); font-size: var(--font-sm); }
+.certificate-confirm { display: flex; grid-column: 1 / -1; align-items: center; gap: 9px; color: var(--color-text); font-size: var(--font-sm); white-space: nowrap; }
 .certificate-setup-form .certificate-confirm input,
 .certificate-confirm input { width: 18px; min-height: 18px; height: 18px; flex: 0 0 auto; margin: 0; accent-color: var(--color-accent); }
 .certificate-domain-field { grid-column: 1 / -1; }
@@ -666,7 +666,7 @@ a.button:hover { text-decoration: none; }
 .certificate-issuance-log time { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
 .certificate-issuance-log span { color: var(--color-text); overflow-wrap: anywhere; }
 .certificate-domains { display: flex; flex-wrap: wrap; gap: 5px; max-width: 360px; }
-.certificate-order-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.certificate-order-actions { display: flex; flex-wrap: nowrap; gap: 6px; }
 .executor-token-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
 .executor-token-row input { flex: 1 1 320px; min-width: 0; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
 .certificate-table td:first-child > span,

@@ -444,7 +444,7 @@ export function DeployTasks({ session, onExpired }: Props) {
       {loading ? <div className="panel-loading" role="status"><span className="spinner" />正在读取部署任务…</div>
         : tasks.length === 0 ? <div className="panel-empty">还没有部署任务。</div>
           : <div className="table-wrap"><table className="data-table certificate-table">
-            <thead><tr><th>任务</th><th>证书</th><th>账户</th><th>自动</th><th>最近运行</th><th>操作</th></tr></thead>
+            <thead><tr><th>任务</th><th>证书</th><th>账户</th><th>启用 / 自动</th><th>最近运行</th><th>操作</th></tr></thead>
             <tbody>{tasks.map((task) => <tr key={task.id}>
               <td><strong>{task.name}</strong><span className="value-detail">{summaryOf(task)}</span></td>
               <td className="mono">#{task.certificateOrderId}<span className="value-detail">{task.domains.join(', ')}</span></td>
