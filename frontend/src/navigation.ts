@@ -35,7 +35,8 @@ export const navigation: NavigationGroup[] = [
     { path: '/cert/deploytask', label: '部署任务', scope: '证书自动部署与执行记录', capability: 'executor', implemented: true },
   ] },
   { label: '系统设置', items: [
-    { path: '/system/account', label: '登录账户', scope: '图形验证码登录策略与用户、权限维护', adminOnly: true, implemented: true },
+    { path: '/system/security', label: '登录安全', scope: '图形验证码登录策略', adminOnly: true, implemented: true },
+    { path: '/system/account', label: '登录账户', scope: '用户、权限与账户状态维护', adminOnly: true, implemented: true },
     { path: '/system/tasks', label: '任务通知', scope: '计划任务、通知渠道与到期提醒策略', capability: 'tasks', adminOnly: true, implemented: true },
     { path: '/system/maintenance', label: '系统维护', scope: '外部请求代理与版本更新检查', adminOnly: true, implemented: true },
     { path: '/log', label: '操作日志', scope: '用户操作与变更审计', implemented: true },

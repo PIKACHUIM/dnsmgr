@@ -273,7 +273,7 @@ test('initialization, login, session restore, responsive navigation and logout',
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.reload();
   await expect(telegramNotice).not.toBeChecked();
-  await page.getByRole('link', { name: '登录账户' }).click();
+  await page.getByRole('link', { name: '登录安全' }).click();
   await expect(page.getByRole('heading', { name: '登录安全设置' })).toBeVisible();
   const captchaToggle = page.getByLabel('启用图形验证码');
   await expect(captchaToggle).not.toBeChecked();
@@ -310,6 +310,8 @@ test('initialization, login, session restore, responsive navigation and logout',
   await page.getByRole('button', { name: '保存登录设置' }).click();
   await expect(page.locator('.notice[role="status"]')).toContainText('登录设置已保存');
   await expect(mobileCaptchaToggle).not.toBeChecked();
+  await page.goto('/system/account');
+  await expect(page.getByRole('heading', { name: '用户列表' })).toBeVisible();
   await page.goto('/account');
   await expect(page.getByRole('heading', { name: '已配置账户' })).toBeVisible();
   await page.getByRole('button', { name: '添加账户' }).click();
@@ -550,7 +552,7 @@ test('initialization, login, session restore, responsive navigation and logout',
   await page.getByLabel('密码', { exact: true }).fill(newPasswordValue);
   await page.getByRole('button', { name: '登录控制台' }).click();
   await expect(page.getByRole('heading', { name: '系统概览', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: '登录账户' }).click();
+  await page.getByRole('link', { name: '登录安全' }).click();
   await captchaToggle.uncheck();
   await page.getByRole('button', { name: '保存登录设置' }).click();
   await expect(page.locator('.notice[role="status"]')).toContainText('登录设置已保存');

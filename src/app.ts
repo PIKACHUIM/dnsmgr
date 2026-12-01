@@ -44,7 +44,7 @@ const pagePatterns = [
   /^\/cert\/(certaccount|deployaccount|certorder|deploytask|cname|certset)$/,
   /^\/cert\/(account|order|deploy)\/(add|edit|import|show|download)$/,
   /^\/schedule\/stask(?:\/(add|edit))?$/,
-  /^\/system\/(account|tasks|maintenance)$/,
+  /^\/system\/(account|tasks|maintenance|security)$/,
   /^\/system\/(loginset|noticeset|proxyset|cronset|update)$/,
 ];
 const databasePaths = /^(\/api\/v1\/|\/api\/(?:domain|cert\/order|record\/(?:add|batch|data|remark|delete|update|status))(?:\/|$)|\/cron(?:\?|$)|\/qqbot\/webhook(?:\?|$)|\/(verifycode|install|login|quicklogin|auth\/totp|logout|setpwd|totp)|\/(?:dmtask|optimizeip)\/status$)/;

@@ -14,8 +14,13 @@ interface Props {
 
 export function SystemAccount({ session, onExpired }: Props) {
   return <>
-    <LoginCaptchaSettings session={session} onExpired={onExpired} />
     <Users session={session} onExpired={onExpired} />
+  </>;
+}
+
+export function SystemSecurity({ session, onExpired }: Props) {
+  return <>
+    <LoginCaptchaSettings session={session} onExpired={onExpired} />
   </>;
 }
 

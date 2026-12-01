@@ -77,12 +77,11 @@ export function LoginCaptchaSettings({ session, onExpired }: Props) {
       {loading ? <div className="panel-loading" role="status"><span className="spinner" />正在读取设置…</div>
         : !loaded ? <div className="panel-empty" role="status">设置读取失败，保存操作已禁用，请刷新页面重试。</div>
           : <form className="dns-form" onSubmit={save}>
-            <fieldset className="login-captcha-setting" disabled={busy}>
-              <label className="login-captcha-toggle">
-                <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-                <span>启用图形验证码</span>
-              </label>
-            </fieldset>
+            <label className="form-toggle">
+              <input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} />
+              <span>启用图形验证码</span>
+              <small>登录时需输入一次性 4 位图形验证码</small>
+            </label>
             <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy}>{busy ? '正在保存…' : '保存登录设置'}</button></div>
           </form>}
     </section>

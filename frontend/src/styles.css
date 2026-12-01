@@ -603,11 +603,11 @@ a.button:hover { text-decoration: none; }
 
 /* DNS 业务页面 */
 .dns-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 0; padding: 20px 0 0; }
-.dns-form .form-field { display: flex; flex-direction: column; gap: 7px; margin: 0; }
-.dns-form .form-field > span { font-size: var(--font-sm); font-weight: 500; }
+.dns-form .form-field { display: flex; flex-direction: column; justify-content: flex-start; gap: 7px; margin: 0; }
+.dns-form .form-field > span { font-size: var(--font-sm); font-weight: 500; line-height: 1.6; }
 .dns-form .form-field > input,
 .dns-form .form-field > select,
-.dns-form .form-field > textarea { margin-top: auto; }
+.dns-form .form-field > textarea { margin-top: 0; }
 .dns-form input,
 .dns-form select,
 .dns-form textarea { width: 100%; min-height: 44px; padding: 9px 12px; font-size: 15px; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); }
@@ -680,10 +680,6 @@ a.button:hover { text-decoration: none; }
 .notice-channel-option { display: flex; min-height: 42px; align-items: center; gap: 9px; padding: 7px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--font-sm); }
 .dns-form .notice-channel-option input { width: 18px; height: 18px; min-height: 18px; flex: 0 0 auto; padding: 0; accent-color: var(--color-accent); }
 .notice-channel-grid .form-hint { margin-top: 8px; }
-.login-captcha-setting { grid-column: 1 / -1; min-width: 0; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.login-captcha-toggle { display: flex; align-items: center; gap: 10px; font-size: var(--font-sm); font-weight: 500; }
-.dns-form .login-captcha-toggle input { width: 20px; height: 20px; min-height: 20px; flex: 0 0 auto; padding: 0; accent-color: var(--color-accent); }
-.login-captcha-setting .form-hint { margin-top: 8px; }
 .dns-search { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 14px; max-width: none; }
 .dns-search input,
 .dns-search select { flex: 1 1 160px; min-width: 0; min-height: 40px; padding: 7px 11px; border: 1px solid var(--color-control-border); border-radius: var(--radius-sm); background: var(--color-surface); font-size: var(--font-sm); }

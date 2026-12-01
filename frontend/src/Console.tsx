@@ -19,7 +19,7 @@ import { SetPassword } from './SetPassword';
 import { CertificateOrders } from './CertificateOrders';
 import { DeployAccounts, DeployTasks } from './CertificateDeploy';
 import { OptimizeIpTasks } from './OptimizeIp';
-import { SystemAccount, SystemMaintenance, SystemTasks } from './SystemPages';
+import { SystemAccount, SystemMaintenance, SystemSecurity, SystemTasks } from './SystemPages';
 import { RecordTools } from './RecordTools';
 import { RecordBatchAdd } from './RecordBatchAdd';
 import { RecordBatchEdit } from './RecordBatchEdit';
@@ -258,6 +258,7 @@ export function Console({ session, path, navigate, onExpired, onLoggedOut }: Con
                 : path === '/dmonitor/overview' && level === 2 ? <DnsFailover session={session} navigate={navigate} onExpired={onExpired} overview />
                   : path === '/dmonitor/task' && level === 2 ? <DnsFailover session={session} navigate={navigate} onExpired={onExpired} />
                     : path === '/schedule/stask' && level === 2 ? <ScheduleTasks session={session} onExpired={onExpired} />
+                    : route === '/system/security' && level === 2 ? <SystemSecurity session={session} onExpired={onExpired} />
                     : route === '/system/account' && level === 2 ? <SystemAccount session={session} onExpired={onExpired} />
                     : route === '/system/tasks' && level === 2 ? <SystemTasks session={session} onExpired={onExpired} />
                     : route === '/system/maintenance' && level === 2 ? <SystemMaintenance session={session} onExpired={onExpired} />
