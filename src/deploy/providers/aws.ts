@@ -20,6 +20,10 @@ interface AwsResponse {
   etag: string;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
 async function call(
   runtime: DeployRuntime, config: DeployTaskConfig, options: AwsCall,
 ): Promise<AwsResponse> {
@@ -179,6 +183,8 @@ export const aws: DeployProvider = {
     }
     const distributionId = requireField(taskConfig, 'distribution_id', '分配ID');
     const arn = await importCertificate(runtime, config, material, runtime.state.cert_id ?? '', false);
+    // 对应 PHP deploy_cloudfront 里的 usleep(500000)：等新证书在 CloudFront 侧可见再取分配配置。
+    await sleep(500);
     const path = `/2020-05-31/distribution/${encodeURIComponent(distributionId)}/config`;
     let current: AwsResponse;
     try {

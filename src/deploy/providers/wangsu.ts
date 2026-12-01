@@ -290,7 +290,10 @@ async function deployCdnPro(
   const maxAttempts = 12;
   let status = '';
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    await delay(3000);
+    // PHP 是 sleep(5) 轮询 12 次（最长 60 秒）；Worker 单请求 25 秒，按剩余预算收紧间隔。
+    const budget = runtime.remainingMs?.() ?? 25_000;
+    if (budget <= 4_000) break;
+    await delay(Math.min(5_000, budget - 3_000));
     try {
       const result = await request(runtime, account, `/cdn/validations/${validationTaskId}`);
       const value = result.value && typeof result.value === 'object' ? result.value as Record<string, unknown> : {};
