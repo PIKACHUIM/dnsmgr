@@ -867,3 +867,27 @@ a.button:hover { text-decoration: none; }
 .table-wrap::-webkit-scrollbar-track { background: transparent; }
 .table-wrap::-webkit-scrollbar-thumb { border: 3px solid var(--color-surface); border-radius: 999px; background: var(--color-control-border); }
 .table-wrap::-webkit-scrollbar-thumb:hover { background: var(--color-muted); }
+
+/* 证书订单：任务与订单合并为一行，展开查看签发任务详情 */
+.order-cell { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.order-cell-body { min-width: 0; }
+.row-toggle { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: 0 0 auto; margin-top: 1px; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-muted); transition: color 140ms ease-out, border-color 140ms ease-out; }
+.row-toggle:hover { color: var(--color-accent); border-color: var(--color-accent); }
+.row-toggle .icon { width: 14px; height: 14px; transition: transform 160ms ease-out; }
+.row-toggle.is-open .icon { transform: rotate(90deg); }
+.detail-row > td { padding: 0; background: var(--color-bg); }
+.detail-row:hover { background: transparent; }
+.order-detail { display: grid; gap: 14px; padding: 16px 18px 18px 44px; }
+.order-detail-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 20px; }
+.order-detail-meta > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.order-detail-meta span { color: var(--color-muted); font-size: 11px; }
+.order-detail-meta strong { font-size: var(--font-sm); font-weight: 500; overflow-wrap: anywhere; }
+.order-detail .certificate-issuance-log { margin: 0; padding-top: 12px; }
+
+/* 表格操作列保持 table-cell：display:flex 会破坏行高与分隔线 */
+.data-table td.row-actions,
+.data-table td.certificate-order-actions { display: table-cell; text-align: right; white-space: nowrap; }
+.data-table td.row-actions > .button,
+.data-table td.row-actions > a.button,
+.data-table td.certificate-order-actions > .button { min-height: 36px; padding: 5px 11px; margin: 2px 0 2px 5px; font-size: 13px; }
+.certificate-orders-table td.certificate-order-actions { white-space: normal; }

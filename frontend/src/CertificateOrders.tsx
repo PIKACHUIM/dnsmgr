@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage, request, send, type Session } from './api';
 import { Icon } from './icons';
 import { InfoTip } from './InfoTip';
@@ -174,6 +174,7 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
   const [orderOpen, setOrderOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [logIssuanceId, setLogIssuanceId] = useState<number | null>(null);
+  const [expandedOrders, setExpandedOrders] = useState<Record<number, boolean>>({});
   const [renewOpen, setRenewOpen] = useState(false);
   const [material, setMaterial] = useState<{ orderId: number; domains: string[]; crt: string; key: string } | null>(null);
   const [pfxPassword, setPfxPassword] = useState('');
@@ -523,6 +524,15 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
   const selectedAccount = accounts.find((account) => String(account.id) === issuanceAccountId);
   const accountCaEntry = acmeCas.find((entry) => entry.value === accountCa)!;
   const logIssuance = issuances.find((order) => order.id === logIssuanceId) ?? null;
+  const orderIds = new Set(items.map((order) => order.id));
+  const pendingIssuances = issuances.filter((issuance) => issuance.certificateOrderId === null || !orderIds.has(issuance.certificateOrderId));
+  const issuanceByOrderId = new Map<number, AcmeIssuance>();
+  for (const issuance of issuances) {
+    if (issuance.certificateOrderId === null || !orderIds.has(issuance.certificateOrderId)) continue;
+    const current = issuanceByOrderId.get(issuance.certificateOrderId);
+    if (!current || current.updatedAt <= issuance.updatedAt) issuanceByOrderId.set(issuance.certificateOrderId, issuance);
+  }
+  const toggleOrder = (id: number) => setExpandedOrders((current) => ({ ...current, [id]: !current[id] }));
 
   return <>
     {error && <div className="notice notice-error" role="alert">{error}</div>}
@@ -550,20 +560,20 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
     </>}
     {!accountsOnly && <>
     <section className="panel" aria-labelledby="certificate-orders-title">
-      <div className="panel-heading"><div><h2 id="certificate-orders-title">证书订单</h2><InfoTip label="签发说明" text="「申请证书」会逐个域名重复「读取授权 → 写 TXT → 通知验证 → 清理 TXT」，写入 TXT 后等待权威 DNS 生效再验证；已开启站点定时任务（系统设置 → Cron）时，关闭本页后仍会继续推进。遇到结果未知或需要核对的 DNS 状态会停下并要求人工处理。" /></div><div className="panel-heading-actions"><span className="panel-meta">共 {items.length + issuances.length} 条</span><button className="button button-primary" type="button" disabled={busy || accounts.every((account) => account.status !== 'ready')} onClick={() => { setError(''); setNotice(''); setOrderOpen(true); }}><Icon name="plus" />申请证书</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setError(''); setNotice(''); setRenewOpen(true); }}><Icon name="sliders" />续签设置</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setFullchain(''); setPrivateKey(''); setError(''); setNotice(''); setImportOpen(true); }}><Icon name="plus" />导入证书</button></div></div>
+      <div className="panel-heading"><div><h2 id="certificate-orders-title">证书订单</h2><InfoTip label="签发说明" text="「申请证书」会逐个域名重复「读取授权 → 写 TXT → 通知验证 → 清理 TXT」，写入 TXT 后等待权威 DNS 生效再验证；已开启站点定时任务（系统设置 → Cron）时，关闭本页后仍会继续推进。遇到结果未知或需要核对的 DNS 状态会停下并要求人工处理。" /></div><div className="panel-heading-actions"><span className="panel-meta">共 {items.length + pendingIssuances.length} 条</span><button className="button button-primary" type="button" disabled={busy || accounts.every((account) => account.status !== 'ready')} onClick={() => { setError(''); setNotice(''); setOrderOpen(true); }}><Icon name="plus" />申请证书</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setError(''); setNotice(''); setRenewOpen(true); }}><Icon name="sliders" />续签设置</button><button className="button button-secondary" type="button" disabled={busy} onClick={() => { setFullchain(''); setPrivateKey(''); setError(''); setNotice(''); setImportOpen(true); }}><Icon name="plus" />导入证书</button></div></div>
       {loading ? <div className="panel-loading" role="status"><span className="spinner" />正在读取证书订单…</div>
-        : items.length + issuances.length === 0 ? <div className="panel-empty">还没有证书订单。可申请新证书或导入一份已签发的 PEM 证书和匹配私钥。</div>
+        : items.length + pendingIssuances.length === 0 ? <div className="panel-empty">还没有证书订单。可申请新证书或导入一份已签发的 PEM 证书和匹配私钥。</div>
           : <div className="table-wrap"><table className="data-table certificate-table certificate-orders-table">
             <thead><tr><th>订单</th><th>域名</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>
-              {issuances.map((order) => {
+              {pendingIssuances.map((order) => {
                 const step = issuanceStep(order);
                 const auto = canAutoAdvance(order);
                 const canCancel = ['draft','outcome_unknown','failed'].includes(order.status) && !order.needsDnsCleanup;
                 const canRetry = ['failed','cancelled'].includes(order.status) && !order.needsDnsCleanup;
                 return <tr key={`issuance-${order.id}`}>
                   <td><strong className="mono">任务 #{order.id}</strong><span className="value-detail">ACME 签发 · {caName(order.ca)} · {order.environment === 'staging' ? '测试 CA' : '生产 CA'}</span>{order.certificateOrderId && <span className="value-detail">已生成证书订单 #{order.certificateOrderId}</span>}</td>
-                  <td className="certificate-domains">{order.domains.map((domain) => <span className="data-badge mono" key={domain}>{domain}</span>)}</td>
+                  <td><div className="certificate-domains">{order.domains.map((domain) => <span className="data-badge mono" key={domain}>{domain}</span>)}</div></td>
                   <td>
                     <span>{issuanceStatus(order.status)}</span>
                     {authorizationProgress(order) && <span className="value-detail">{authorizationProgress(order)}</span>}
@@ -582,17 +592,59 @@ export function CertificateOrders({ session, onExpired, section = 'all' }: Props
                   </td>
                 </tr>;
               })}
-              {items.map((order) => <tr key={order.id}>
-                <td><strong className="mono">#{order.id}</strong><span className="value-detail">{order.source === 'acme' ? 'ACME 签发' : '手动导入'} · {order.issuer} · {order.keyType} {order.keySize}</span>{order.remark && <span className="value-detail">{order.remark}</span>}{order.renewedFrom && <span className="value-detail">续签自 #{order.renewedFrom}</span>}</td>
-                <td className="certificate-domains">{order.domains.map((domain) => <span className="data-badge mono" key={domain}>{domain}</span>)}</td>
-                <td><span>{order.revokedAt !== null ? '已吊销' : '已签发'}</span>{order.revokedAt !== null && <span className="value-detail">吊销于 {date(order.revokedAt)}</span>}<span className="value-detail">{order.isAuto ? '自动续签已开启' : '自动续签已关闭'}</span><span className="value-detail">到期 {date(order.expiresAt)}</span></td>
-                <td className="certificate-order-actions">
-                  <button className="button button-secondary" type="button" disabled={busy} onClick={() => openOrderEdit(order)}>编辑</button>
-                  <button className="button button-secondary" type="button" disabled={busy} onClick={() => void openMaterial(order)}>证书</button>
-                  {order.source === 'acme' && order.revokedAt === null && <button className="button button-quiet" type="button" disabled={busy} onClick={() => void revokeOrder(order)}>吊销</button>}
-                  <button className="button button-quiet" type="button" disabled={busy} onClick={() => void removeOrder(order)}>删除</button>
-                </td>
-              </tr>)}
+              {items.map((order) => {
+                const linked = issuanceByOrderId.get(order.id) ?? null;
+                const expanded = Boolean(expandedOrders[order.id]);
+                return <Fragment key={order.id}>
+                <tr>
+                  <td>
+                    <div className="order-cell">
+                      {linked && <button className={expanded ? 'row-toggle is-open' : 'row-toggle'} type="button" aria-expanded={expanded}
+                        aria-label={expanded ? `收起订单 #${order.id} 的签发任务` : `展开订单 #${order.id} 的签发任务`}
+                        onClick={() => toggleOrder(order.id)}><Icon name="arrow" /></button>}
+                      <div className="order-cell-body">
+                        <strong className="mono">#{order.id}</strong>
+                        <span className="value-detail">{order.source === 'acme' ? 'ACME 签发' : '手动导入'} · {order.issuer} · {order.keyType} {order.keySize}</span>
+                        {order.remark && <span className="value-detail">{order.remark}</span>}
+                        {order.renewedFrom && <span className="value-detail">续签自 #{order.renewedFrom}</span>}
+                        {linked && <span className="value-detail">签发任务 #{linked.id} · {issuanceStatus(linked.status)}</span>}
+                      </div>
+                    </div>
+                  </td>
+                  <td><div className="certificate-domains">{order.domains.map((domain) => <span className="data-badge mono" key={domain}>{domain}</span>)}</div></td>
+                  <td><span>{order.revokedAt !== null ? '已吊销' : '已签发'}</span>{order.revokedAt !== null && <span className="value-detail">吊销于 {date(order.revokedAt)}</span>}<span className="value-detail">{order.isAuto ? '自动续签已开启' : '自动续签已关闭'}</span><span className="value-detail">到期 {date(order.expiresAt)}</span></td>
+                  <td className="certificate-order-actions">
+                    <button className="button button-secondary" type="button" disabled={busy} onClick={() => openOrderEdit(order)}>编辑</button>
+                    <button className="button button-secondary" type="button" disabled={busy} onClick={() => void openMaterial(order)}>证书</button>
+                    {order.source === 'acme' && order.revokedAt === null && <button className="button button-quiet" type="button" disabled={busy} onClick={() => void revokeOrder(order)}>吊销</button>}
+                    <button className="button button-quiet" type="button" disabled={busy} onClick={() => void removeOrder(order)}>删除</button>
+                  </td>
+                </tr>
+                {linked && expanded && <tr className="detail-row">
+                  <td colSpan={4}>
+                    <div className="order-detail">
+                      <div className="order-detail-meta">
+                        <div><span>签发任务</span><strong className="mono">#{linked.id}</strong></div>
+                        <div><span>任务状态</span><strong>{issuanceStatus(linked.status)}</strong></div>
+                        <div><span>签发账户</span><strong>{caName(linked.ca)} · {linked.environment === 'staging' ? '测试 CA' : '生产 CA'}</strong></div>
+                        <div><span>授权进度</span><strong>{authorizationProgress(linked) || '—'}</strong></div>
+                        <div><span>任务创建</span><strong>{date(linked.createdAt)}</strong></div>
+                        <div><span>最后更新</span><strong>{date(linked.updatedAt)}</strong></div>
+                      </div>
+                      {linked.lastError && <p className="form-hint certificate-order-error">{linked.lastError}</p>}
+                      {linked.events.length > 0
+                        ? <ol className="certificate-issuance-log">
+                          {linked.events.map((event) => <li key={`${event.createdAt}-${event.action}-${event.detail}`}>
+                            <time dateTime={new Date(event.createdAt * 1000).toISOString()}>{date(event.createdAt)}</time>
+                            <span>{eventText(event)}</span>
+                          </li>)}
+                        </ol>
+                        : <p className="form-hint">暂无任务事件记录。</p>}
+                    </div>
+                  </td>
+                </tr>}
+                </Fragment>;
+              })}
             </tbody>
           </table></div>}
       <div className="panel-footnote">证书与私钥可分别复制或下载为 .crt / .key；PFX 每次下载使用随机密码，只显示一次。</div>
