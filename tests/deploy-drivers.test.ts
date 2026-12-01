@@ -247,7 +247,7 @@ describe('native deploy drivers', () => {
     const failed = await send(`/api/v1/cert/deploy/tasks/${taskId}/run`, 'POST', {});
     expect((await failed.json()).ok).toBe(false);
     const runs = await testDb.db.query<{ status: string; detail: string }>('SELECT status,detail FROM cert_deploy_runs ORDER BY id DESC LIMIT 1');
-    expect(runs[0]).toMatchObject({ status: 'failed', detail: '鉴权失败' });
+    expect(runs[0]).toMatchObject({ status: 'failed', detail: '上传证书失败：鉴权失败' });
   });
 
   it('updates a Tencent certificate in place for product=update', async () => {

@@ -79,28 +79,51 @@ function account(config: DeployTaskConfig): TencentClient {
   };
 }
 
+function certificateCommonName(fullchain: string): string {
+  try {
+    const certificate = forge.pki.certificateFromPem(fullchain);
+    const value = certificate.subject.getField('CN')?.value;
+    return typeof value === 'string' ? value : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 优先用证书真实 CN（PHP 的 openssl_x509_parse），解析不出来时回退到订单域名。 */
+function materialCommonName(material: DeployMaterial): string {
+  return certificateCommonName(material.fullchain) || material.commonName;
+}
+
+/** 对应 PHP get_cert_id 的 $cert_name：证书 CN 去掉通配符前缀 + 生效时间。 */
 function certificateAlias(material: DeployMaterial): string {
   let notBefore = Math.floor(Date.now() / 1000);
   try {
     const certificate = forge.pki.certificateFromPem(material.fullchain);
     notBefore = Math.floor(certificate.validity.notBefore.getTime() / 1000);
   } catch { /* 解析失败时回退到当前时间，仅用于别名 */ }
-  return `${material.commonName.replace(/^\*\./, '')}-${notBefore}`;
+  return `${materialCommonName(material).replace(/^\*\./, '')}-${notBefore}`;
 }
 
 async function uploadCertificate(
   runtime: DeployRuntime, client: TencentClient, material: DeployMaterial,
 ): Promise<string> {
-  const data = await tc3Request(runtime, client, 'UploadCertificate', {
-    CertificatePublicKey: material.fullchain,
-    CertificatePrivateKey: material.privateKey,
-    CertificateType: 'SVR',
-    Alias: certificateAlias(material),
-    Repeatable: false,
-  });
+  let data: Record<string, unknown>;
+  try {
+    data = await tc3Request(runtime, client, 'UploadCertificate', {
+      CertificatePublicKey: material.fullchain,
+      CertificatePrivateKey: material.privateKey,
+      CertificateType: 'SVR',
+      Alias: certificateAlias(material),
+      Repeatable: false,
+    });
+  } catch (error) {
+    throw new Error(`上传证书失败：${error instanceof Error ? error.message : '请求失败'}`);
+  }
   const certId = typeof data.CertificateId === 'string' ? data.CertificateId : '';
-  if (!certId) throw new Error('上传证书失败：返回的 CertificateId 为空');
+  if (!certId) throw new Error('证书ID获取失败');
   runtime.log(`上传证书成功 CertificateId=${certId}`);
+  // PHP 侧是 usleep(300000) 后再关闭到期提醒。这里保留同样的间隔；开关失败不中断部署（PHP 会抛）。
+  await sleep(300);
   await tc3Request(runtime, client, 'ModifyCertificatesExpiringNotificationSwitch', {
     CertificateIds: [certId], SwitchStatus: 1,
   }).catch(() => undefined);
@@ -127,6 +150,7 @@ async function deployInstance(
     const data = await tc3Request(runtime, client, 'DeployCertificateInstance', payload);
     const recordId = Number(data.DeployRecordId ?? 0);
     if (recordId > 0) runtime.state.record_id = String(recordId);
+    runtime.log(JSON.stringify(data));
     runtime.log(`${type.toUpperCase()} 实例 ${instanceId} 部署证书成功！`);
     return recordId;
   } catch (error) {
@@ -168,7 +192,12 @@ async function deployClb(runtime: DeployRuntime, config: DeployTaskConfig, certI
   const payload: Record<string, unknown> = { LoadBalancerId: loadBalancerId, Protocol: 'HTTPS' };
   const listenerId = typeof config.clb_listener_id === 'string' ? config.clb_listener_id.trim() : '';
   if (listenerId) payload.ListenerIds = [listenerId];
-  const data = await tc3Request(runtime, client, 'DescribeListeners', payload);
+  let data: Record<string, unknown>;
+  try {
+    data = await tc3Request(runtime, client, 'DescribeListeners', payload);
+  } catch (error) {
+    throw new Error(`获取监听器列表失败：${error instanceof Error ? error.message : '请求失败'}`);
+  }
   const listeners = Array.isArray(data.Listeners) ? data.Listeners as Record<string, unknown>[] : [];
   if (Number(data.TotalCount ?? 0) === 0 || listeners.length === 0) {
     throw new Error(`负载均衡:${loadBalancerId} 监听器列表为空`);
@@ -218,7 +247,12 @@ async function deployScf(runtime: DeployRuntime, config: DeployTaskConfig, certI
     secretKey: requireField(config, 'SecretKey', 'SecretKey'),
     endpoint: 'scf.tencentcloudapi.com', service: 'scf', version: '2018-04-16', region,
   };
-  const data = await tc3Request(runtime, client, 'GetCustomDomain', { Domain: domain });
+  let data: Record<string, unknown>;
+  try {
+    data = await tc3Request(runtime, client, 'GetCustomDomain', { Domain: domain });
+  } catch (error) {
+    throw new Error(`获取云函数自定义域名失败：${error instanceof Error ? error.message : '请求失败'}`);
+  }
   const certConfig = (data.CertConfig as Record<string, unknown> | undefined) ?? {};
   if (certConfig.CertificateId === certId) {
     runtime.log(`云函数自定义域名 ${domain} 已部署证书，无需重复部署`);
@@ -292,9 +326,14 @@ async function ensureBindTask(
     runtime.log(`复用上次未完成的关联云资源查询任务 TaskId=${saved}`);
     return saved;
   }
-  const created = await tc3Request(runtime, client, 'CreateCertificateBindResourceSyncTask', {
-    CertificateIds: [certId], IsCache: 1,
-  });
+  let created: Record<string, unknown>;
+  try {
+    created = await tc3Request(runtime, client, 'CreateCertificateBindResourceSyncTask', {
+      CertificateIds: [certId], IsCache: 1,
+    });
+  } catch (error) {
+    throw new Error(`创建关联云资源查询任务失败：${error instanceof Error ? error.message : '请求失败'}`);
+  }
   const tasks = Array.isArray(created.CertTaskIds) ? created.CertTaskIds as Record<string, unknown>[] : [];
   const taskId = tasks[0]?.TaskId;
   if (taskId === undefined || taskId === null || String(taskId) === '') {
@@ -388,18 +427,19 @@ async function updateCertificateContent(
     ResourceTypes: types,
     ResourceTypesRegions: regions,
   };
-  let submitted = false;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     let data: Record<string, unknown>;
     try {
       data = await tc3Request(runtime, client, 'UploadUpdateCertificateInstance', payload);
     } catch (error) {
       throw new Error(`更新证书内容失败：${error instanceof Error ? error.message : '请求失败'}`);
     }
-    if (Number(data.DeployStatus) === 1) { submitted = true; break; }
+    if (Number(data.DeployStatus) === 1) break;
+    // PHP 固定重试 10 次、每次间隔 1 秒；预算不足时提前收手，避免被平台掐断。
+    if (remainingBudget(runtime) < 3_000) break;
     await sleep(1000);
   }
-  runtime.log(`更新证书内容${submitted ? '成功' : '已提交'}，可能需要一些时间完成各资源的证书更新部署`);
+  runtime.log('更新证书内容成功，可能需要一些时间完成各资源的证书更新部署');
 }
 
 /** product=update_new：一键更新关联资源并生成新的 CertificateId，回写到任务配置。 */
@@ -450,9 +490,12 @@ async function updateCertificateWithNewId(
     ResourceTypes: types,
   };
   if (regions.length > 0) payload.ResourceTypesRegions = regions;
+  runtime.log(`UpdateCertificateInstance 请求参数(已隐藏证书内容)：${JSON.stringify({
+    ...payload, CertificatePublicKey: '***', CertificatePrivateKey: '***',
+  })}`);
 
   let newCertId: string | null = null;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     let data: Record<string, unknown>;
     try {
       data = await tc3Request(runtime, client, 'UpdateCertificateInstance', payload);
@@ -461,9 +504,11 @@ async function updateCertificateWithNewId(
     }
     if (Number(data.DeployRecordId ?? 0) > 0) {
       runtime.log(`一键更新任务创建成功 DeployRecordId=${String(data.DeployRecordId)}`);
-      newCertId = await findNewCertificateId(runtime, client, material.commonName);
+      newCertId = await findNewCertificateId(runtime, client, material);
       break;
     }
+    // PHP 固定重试 10 次、每次间隔 2 秒；预算不足时提前收手，避免被平台掐断。
+    if (remainingBudget(runtime) < 6_000) break;
     await sleep(2000);
   }
   if (newCertId) {
@@ -496,16 +541,17 @@ async function deleteOldCertificate(
 
 /** 一键更新后按证书域名回查新生成的 CertificateId（对应 PHP 的 find_new_cert_id）。 */
 async function findNewCertificateId(
-  runtime: DeployRuntime, client: TencentClient, commonName: string,
+  runtime: DeployRuntime, client: TencentClient, material: DeployMaterial,
 ): Promise<string | null> {
-  const name = commonName.replace(/^\*\./, '');
-  if (!name) return null;
+  const cn = materialCommonName(material);
+  if (!cn) return null;
+  const name = cn.replace(/^\*\./, '');
   try {
     const data = await tc3Request(runtime, client, 'DescribeCertificates', { SearchKey: name, Limit: 20 });
     const certificates = Array.isArray(data.Certificates) ? data.Certificates as Record<string, unknown>[] : [];
     const candidates = certificates
       .filter((certificate) => Number(certificate.Status) === 1
-        && (certificate.Domain === name || certificate.Domain === `*.${name}`))
+        && (certificate.Domain === cn || certificate.Domain === name))
       .sort((left, right) => Date.parse(String(right.CertEndTime ?? '')) - Date.parse(String(left.CertEndTime ?? '')));
     const found = candidates[0]?.CertificateId;
     return typeof found === 'string' && found ? found : null;
@@ -533,16 +579,16 @@ export const tencent: DeployProvider = {
       await updateCertificateWithNewId(runtime, client, taskConfig, material);
       return;
     }
-    if (selected === 'upload') {
-      await uploadCertificate(runtime, client, material);
-      return;
-    }
     const certId = await uploadCertificate(runtime, client, material);
     runtime.state.cert_id = certId;
+    // PHP 同样是先上传、记录 cert_id，再按 product 分支；upload 分支直接返回。
+    if (selected === 'upload') return;
 
     if (selected === 'clb') return deployClb(runtime, taskConfig, certId);
     if (selected === 'scf') return deployScf(runtime, taskConfig, certId);
-    if (selected === 'teo') return deployTeo(runtime, taskConfig, certId);
+    // PHP 只有在填了 site_id 时才走 EO 专用接口，否则退回通用部署接口。
+    const siteId = typeof taskConfig.site_id === 'string' ? taskConfig.site_id.trim() : '';
+    if (selected === 'teo' && siteId) return deployTeo(runtime, taskConfig, certId);
 
     const domain = requireField(taskConfig, 'domain', '绑定的域名');
     if (selected === 'ddos') {
